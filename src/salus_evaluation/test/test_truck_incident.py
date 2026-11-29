@@ -1,7 +1,8 @@
 import pytest
 
 from salus_evaluation.truck_incident import (
-    PROFILES, SEEDS, sensitivity_trials, stopping_distance, trial,
+    PROFILES, SEEDS, Vehicle, emergency_stop_is_clear, sensitivity_trials,
+    stopping_distance, trial,
 )
 
 
@@ -23,6 +24,7 @@ def test_bypass_requires_fresh_inputs_and_clear_prediction(variant):
     valid = trial("bypass", profile, 29)
     stale = trial("bypass", profile, 29, stale=True)
     blocked = trial("blocked", profile, 29)
+    assert valid["bypass_speed_mps"] == 1.2
     assert valid["auto_resumed"] and valid["completed"] and not valid["contact"]
     assert stale["intervention"] and not stale["auto_resumed"]
     assert blocked["intervention"] and not blocked["auto_resumed"]
@@ -47,3 +49,8 @@ def test_sensitivity_matrix_keeps_latched_profiles_safe_across_braking_rates():
             assert row["intervention"] and not row["auto_resumed"]
         elif row["scene"] == "bypass":
             assert row["completed"] and row["auto_resumed"]
+
+
+def test_emergency_stop_rejects_straight_approach_without_braking_room():
+    assert emergency_stop_is_clear(Vehicle(x=10, speed=1.2), 0, 14, 1.25, 0, .8)
+    assert not emergency_stop_is_clear(Vehicle(x=12, speed=1.2), 0, 14, 1.25, 0, .8)

@@ -11,6 +11,7 @@ import random
 
 DT = 0.05
 TARGET_SPEED = 1.6
+MIN_START_SPEED = 1.2
 TRUCK_X = 14.0
 GOAL_X = 30.0
 WHEELBASE = 0.9
@@ -66,26 +67,43 @@ class Vehicle:
         return math.hypot(dx, dy)
 
 
-def bypass_command(vehicle, truck):
+def bypass_command(vehicle, truck, bypass_speed):
     heading = math.atan2(2.5 - vehicle.y, 2.0)
-    return (.8 if vehicle.x <= truck + 5. else TARGET_SPEED,
+    return (bypass_speed if vehicle.x <= truck + 5. else TARGET_SPEED,
             max(-.22, min(.22, heading - vehicle.yaw)))
 
 
-def bypass_is_clear(vehicle, truck, half_width, center_y, decel):
+def emergency_stop_is_clear(vehicle, steer, truck, half_width, center_y, decel):
+    """Check a reaction delay and active stop on the current steering arc."""
+    predicted = replace(vehicle)
+    for _ in range(math.ceil(REACTION / DT)):
+        predicted.step(predicted.speed, steer, False, decel)
+        if predicted.clearance(truck, half_width, center_y) < PADDING:
+            return False
+    while predicted.speed > 0.:
+        predicted.step(0., steer, True, decel)
+        if predicted.clearance(truck, half_width, center_y) < PADDING:
+            return False
+    return True
+
+
+def bypass_is_clear(vehicle, truck, half_width, center_y, decel, bypass_speed):
     predicted = replace(vehicle)
     for _ in range(400):
         if predicted.clearance(truck, half_width, center_y) < PADDING:
             return False
         if predicted.x > truck + 5:
             return True
-        command, steer = bypass_command(predicted, truck)
+        command, steer = bypass_command(predicted, truck, bypass_speed)
+        if not emergency_stop_is_clear(predicted, steer, truck, half_width, center_y, decel):
+            return False
         predicted.step(command, steer, False, decel)
     return False
 
 
-def trial(scene, profile, seed, *, stale=False, decel=1.1):
+def trial(scene, profile, seed, *, stale=False, decel=1.1, min_start_speed=MIN_START_SPEED):
     """Run one isolated model trial. Physics and planner are explicit proxies."""
+    bypass_speed = max(.8, min_start_speed)
     rng = random.Random(seed)
     truck = TRUCK_X + rng.uniform(-.15, .15)
     half_width = 20. if scene == "blocked" else 1.25
@@ -130,13 +148,13 @@ def trial(scene, profile, seed, *, stale=False, decel=1.1):
                 # The bypass candidate requires fresh inputs and clearance for
                 # the initial turn. The truck and blocked scenes stay stopped.
                 if scene == "bypass" and not stale and since_stop >= 1. and bypass_is_clear(
-                        vehicle, truck, half_width, center_y, decel):
+                        vehicle, truck, half_width, center_y, decel, bypass_speed):
                     validated = now
                 elif since_stop >= RETRIES:
                     exhausted = True
                     break
         if validated is not None:
-            command, steer = bypass_command(vehicle, truck)
+            command, steer = bypass_command(vehicle, truck, bypass_speed)
         brake_steps += brake
         vehicle.step(command, steer, brake, decel)
         if vehicle.x >= GOAL_X:
@@ -145,6 +163,7 @@ def trial(scene, profile, seed, *, stale=False, decel=1.1):
 
     return {
         "scene": scene, "seed": seed, "stale": stale, "profile": asdict(profile),
+        "min_start_speed_mps": min_start_speed, "bypass_speed_mps": bypass_speed,
         "contact": contact, "completed": complete, "intervention": exhausted,
         "minimum_clearance_m": None if math.isinf(clearance) else clearance,
         "stop_distance_m": stopped[1] - alerted[1] if stopped else None,

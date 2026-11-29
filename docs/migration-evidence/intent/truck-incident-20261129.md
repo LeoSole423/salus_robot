@@ -197,3 +197,22 @@ Queda pendiente implementar y ensayar el avance condicionado dentro del
 árbitro simulado y ejecutar la matriz integrada completa, incluidos
 giros, percepción vencida y p99 de comandos. La comparación de las
 políticas de frenado corresponde al modelo reducido.
+
+### Arranque con una orden mínima de 1,2 m/s
+
+Se reejecutaron los 49 ensayos originales y los 180 de sensibilidad con
+una orden de al menos 1,2 m/s desde el arranque y durante todo el rodeo.
+La limitación de aproximación sigue siendo 0,8 m/s mientras el rover ya
+rueda en el escenario. Antes de autorizar la reanudación, el modelo
+comprueba el barrido del rodeo y la posibilidad de detenerse sobre el
+arco de dirección en cada paso, con 0,25 s de reacción y la
+desaceleración activa de cada ensayo. Si la huella invade el margen de
+0,35 m en cualquiera de los dos barridos, se conserva la parada.
+
+En los ensayos de sensibilidad, la parada enclavada sola y la combinada
+completaron 9/9 rodeos. El menor margen del rodeo fue de 0,36 m con
+enclavamiento solo y de 1,00 m con la combinada. Ambas quedaron detenidas
+con el corredor bloqueado o la percepción vencida. El modelo sigue
+suponiendo que el rover puede sostener 0,8 m/s en movimiento y que
+obedece la orden de 1,2 m/s al arrancar. Queda por medir ambas respuestas
+físicas y validar la política con Nav2 y el árbitro.
