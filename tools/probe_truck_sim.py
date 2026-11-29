@@ -4,15 +4,17 @@
 import argparse
 from collections import Counter
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
 import time
 
 from diagnostic_msgs.msg import DiagnosticArray
-from geometry_msgs.msg import Twist
+from geometry_msgs.msg import Pose, Twist
 from nav2_msgs.msg import Costmap
 from salus_interfaces.msg import ControllerPathEvent, NavEvent
+from tf2_msgs.msg import TFMessage
 import rclpy
 
 from smoke_navigation_core_sim import (
@@ -21,11 +23,11 @@ from smoke_navigation_core_sim import (
 from smoke_runtime import SmokeRuntime
 
 
-def spawn_truck(x, y):
+def spawn_truck(x, y, length=4.0):
     sdf = ('<sdf version="1.6"><model name="truck_proxy"><static>true</static>'
            '<link name="body"><collision name="collision"><geometry><box>'
-           '<size>4 2.5 2</size></box></geometry></collision><visual name="visual">'
-           '<geometry><box><size>4 2.5 2</size></box></geometry></visual></link>'
+           f'<size>{length} 2.5 2</size></box></geometry></collision><visual name="visual">'
+           f'<geometry><box><size>{length} 2.5 2</size></box></geometry></visual></link>'
            '</model></sdf>')
     result = subprocess.run(
         ["ign", "service", "-s", "/world/salus_empty/create", "--reqtype",
@@ -37,8 +39,56 @@ def spawn_truck(x, y):
         raise RuntimeError(f"Gazebo refused truck spawn: {result.stdout} {result.stderr}")
 
 
-def run(node, offset):
+def footprint_bounds(pose):
+    q = pose.orientation
+    yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
+    pose = pose.position
+    c, s = math.cos(yaw), math.sin(yaw)
+    corners = [(pose.x + c * x - s * y, pose.y + s * x + c * y)
+               for x in (-.17, 1.10) for y in (-.43, .43)]
+    xx, yy = zip(*corners)
+    return min(xx), max(xx), min(yy), max(yy)
+
+
+def trailer_metrics(poses, x, y, length):
+    rear, front = x - length / 2, x + length / 2
+    right, left = y - 1.25, y + 1.25
+    minimum_gap = math.inf
+    minimum_lateral = math.inf
+    passed = False
+    for sample in poses:
+        xmin, xmax, ymin, ymax = footprint_bounds(sample)
+        dx = max(rear - xmax, xmin - front, 0.)
+        dy = max(right - ymax, ymin - left, 0.)
+        minimum_gap = min(minimum_gap, math.hypot(dx, dy))
+        if xmin <= front and xmax >= rear:
+            minimum_lateral = min(minimum_lateral, dy)
+        passed |= xmin > front
+    return {
+        "minimum_footprint_gap_lower_bound_m": minimum_gap,
+        "minimum_lateral_gap_beside_trailer_m": (
+            minimum_lateral if math.isfinite(minimum_lateral) else None),
+        "entire_footprint_passed_trailer": passed,
+    }
+
+
+def run(node, offset, *, long_trailer=False):
     stamps = []
+    events = []
+    world_poses = []
+    if long_trailer:
+        def capture_pose(message):
+            for item in message.transforms:
+                if item.child_frame_id == "salus_ackermann":
+                    transform = item.transform
+                    point = Pose()
+                    point.position.x = transform.translation.x
+                    point.position.y = transform.translation.y
+                    point.orientation = transform.rotation
+                    world_poses.append(point)
+                    return
+        node.create_subscription(TFMessage, "/truck/world_poses", capture_pose, 10)
+    node.create_subscription(NavEvent, "/nav_command_server/events", events.append, 10)
     node.create_subscription(
         Costmap, "/global_costmap/costmap_raw",
         lambda msg: stamps.append(msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9), 10,
@@ -47,24 +97,50 @@ def run(node, offset):
              45, "simulated navigation startup incomplete")
     wait_for(node, lambda: node.rviz_goal.get_subscription_count() > 0,
              5, "no goal subscriber")
-    origin = node.raw_odom[-1].pose.pose.position
-    node.rviz_goal.publish(rviz_goal_from_current_pose(node, forward_m=23.0))
+    if long_trailer:
+        wait_for(node, lambda: bool(world_poses), 10, "missing Gazebo model world pose")
+    origin = world_poses[-1].position if long_trailer else node.raw_odom[-1].pose.pose.position
+    goal = rviz_goal_from_current_pose(node, forward_m=30.0 if long_trailer else 23.0)
+    if long_trailer:
+        # Force a return to the road axis independent of initial yaw estimate.
+        map_origin = node.odom[-1].pose.pose.position
+        goal.pose.position.x = map_origin.x + 30.
+        goal.pose.position.y = map_origin.y
+        goal.pose.orientation.z = 0.
+        goal.pose.orientation.w = 1.
+    node.rviz_goal.publish(goal)
     wait_for(node, lambda: node.plans and any(c.twist.linear.x > .2 for c in node.final),
              15, "no initial plan or autonomous advance")
-    x, y = origin.x + 10.5, origin.y + offset
+    center_distance = float(os.environ.get("TRUCK_CENTER_X_M", "14.5")) if long_trailer else 10.5
+    x, y = origin.x + center_distance, origin.y + offset
     before = len(node.path_health)
-    spawn_truck(x, y)
-    end = time.monotonic() + 32
+    length = 12.0 if long_trailer else 4.0
+    first_odom = len(node.raw_odom)
+    first_world_pose = len(world_poses)
+    spawn_truck(x, y, length)
+    end = time.monotonic() + (58 if long_trailer else 32)
     while time.monotonic() < end:
         rclpy.spin_once(node, timeout_sec=.1)
     state = get_state(node)
+    poses = (world_poses[first_world_pose:] if long_trailer else
+             [m.pose.pose for m in node.raw_odom[first_odom:]])
+    if not poses:
+        raise RuntimeError("no trajectory samples after spawning obstacle")
+    final = poses[-1].position
     return {
         "truck_center_world_m": [x, y],
+        "truck_length_m": length,
+        "orientation_source": os.environ.get("TRUCK_ORIENTATION_SOURCE"),
+        "target_map_m": [goal.pose.position.x, goal.pose.position.y],
+        "lateral_error_from_road_axis_m": abs(final.y - origin.y),
+        "pose_source": "gazebo_world" if long_trailer else "odom_raw",
+        **trailer_metrics(poses, x, y, length),
+        "collision_hold_events": dict(Counter(
+            e.code for e in events if e.code in ("PREDICTED_COLLISION_LATCHED", "COLLISION_HOLD_RELEASED"))),
         "plans": len(node.plans),
         "health_reasons_after_spawn": dict(Counter(m.reason for m in node.path_health[before:])),
         "costmap_stamp_intervals_s": [round(b-a, 6) for a, b in zip(stamps, stamps[1:])],
-        "last_odom_world_m": [node.raw_odom[-1].pose.pose.position.x,
-                              node.raw_odom[-1].pose.pose.position.y],
+        "last_position_m": [final.x, final.y],
         "goal_active": state.goal_active,
         "goal_result": state.nav_result_status,
     }
@@ -148,6 +224,7 @@ def main():
     parser.add_argument("--offset", type=float, default=-.85)
     parser.add_argument("--verify-collision-hold", action="store_true")
     parser.add_argument("--physical-obstacle", action="store_true")
+    parser.add_argument("--long-trailer", action="store_true")
     args = parser.parse_args()
     rclpy.init()
     node = NavigationSmoke()
@@ -155,7 +232,7 @@ def main():
     node.runtime = SmokeRuntime(node, "truck-probe", directory / "truck_runtime.json")
     try:
         result = (verify_collision_hold(node, physical_obstacle=args.physical_obstacle)
-                  if args.verify_collision_hold else run(node, args.offset))
+                  if args.verify_collision_hold else run(node, args.offset, long_trailer=args.long_trailer))
         output = directory / "truck_probe.json"
         output.write_text(json.dumps(result, indent=2) + "\n")
         print(json.dumps(result, indent=2))

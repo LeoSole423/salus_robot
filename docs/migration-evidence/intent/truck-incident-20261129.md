@@ -317,3 +317,43 @@ Quedan pendientes el rodeo completo, las pruebas de rendimiento y
 el registro de limpiezas de costmap con su relación a nuevas
 observaciones. La función sigue habilitada solo por el perfil
 experimental de simulación.
+
+### Rodeo completo con remolque de 12 m
+
+El probe integrado fija la meta 30 m adelante en el eje inicial. Coloca
+un remolque de 12 × 2,5 × 2 m después de que empieza el movimiento.
+Para medir la huella usa la pose del modelo en el mundo de Gazebo,
+porque la odometría de ruedas se desvió lateralmente varios metros
+respecto de esa referencia. La distancia entre las cajas envolventes
+es un límite inferior conservador de la separación en las poses muestreadas.
+
+```bash
+TRUCK_LONG_TRAILER=true EXPERIMENTAL_COLLISION_HOLD=false ./tools/probe_truck_sim.sh
+TRUCK_LONG_TRAILER=true EXPERIMENTAL_COLLISION_HOLD=true ./tools/probe_truck_sim.sh
+```
+
+Con el remolque centrado a 14,5 m en sentido longitudinal y −0,85 m
+lateral, ambos perfiles pasaron con la huella completa y Nav2 informó
+éxito. La línea base dejó 0,777 m de separación mínima estimada y
+terminó a 0,073 m del eje. El perfil experimental dejó 0,644 m y terminó
+a 0,159 m del eje. Ambas corridas superaron 0,35 m y no activaron
+el enclavamiento. Un par de corridas no permite atribuir la diferencia
+de separación al cambio de seguridad.
+
+Para provocar el fallo con un obstáculo físico, repetir ambos perfiles
+con `TRUCK_CENTER_X_M=9 TRUCK_OFFSET_M=-0.65`. En ese escenario RPP
+predijo espontáneamente una colisión. La primera orden registrada tras
+la alerta en la línea base fue 0,640 m/s con 0% de freno (+6,0 ms).
+Con el enclavamiento, la primera orden fue cero con 100% de freno
+(+2,5 ms). La orden residual de la línea base demuestra la diferencia
+en la reacción inmediata; no reproduce el pulso de 1,2 m/s del
+reintento grabado en campo.
+
+En el par exigente ambos intentos abortaron sin un nuevo plan válido.
+Ninguno llegó a ponerse al lado del remolque. El margen mínimo fue
+1,259 m en la base y 1,293 m con el enclavamiento. El perfil experimental
+registró un enclavamiento y ninguna liberación ni orden positiva tras
+la alerta. Este par prueba la reacción de seguridad y el anterior
+comprueba que el perfil completa un rodeo viable. La prueba todavía no
+reproduce un bloqueo a mitad de un rodeo viable seguido de reanudación
+y finalización. La validación física queda fuera del ensayo.
