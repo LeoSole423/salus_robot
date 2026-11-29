@@ -357,3 +357,32 @@ la alerta. Este par prueba la reacción de seguridad y el anterior
 comprueba que el perfil completa un rodeo viable. La prueba todavía no
 reproduce un bloqueo a mitad de un rodeo viable seguido de reanudación
 y finalización. La validación física queda fuera del ensayo.
+
+### Reanudación autónoma al lado del remolque
+
+```bash
+TRUCK_LONG_TRAILER=true TRUCK_RESTART_BESIDE=true EXPERIMENTAL_COLLISION_HOLD=true \
+  ./tools/probe_truck_sim.sh
+```
+
+La prueba conserva el remolque físico de 12 m en Gazebo. Inyecta una
+predicción de colisión cuando el rover ya circula junto al remolque
+para forzar la transición a recuperación en un tramo transitable.
+Después del disparo, la parada, el replanteo, la validación y la llegada
+a meta usan la pila experimental sin cambios al escenario ni órdenes
+del operador. El probe exige reposo junto al remolque, una primera orden
+positiva de 1,2 m/s, paso de la huella completa, un margen muestreado
+de al menos 0,35 m y éxito de Nav2.
+
+Con desplazamiento lateral −0,85 m, el rover frenó junto al remolque,
+reanudó con una orden de 1,2 m/s a los 4,63 s de tiempo de pared y
+completó la maniobra. El límite inferior muestreado de separación fue
+0,73 m (1,05 m lateral junto al remolque). Terminó a 0,65 m del eje físico.
+Se registró un enclavamiento y una liberación. La inyección prueba la
+recuperación completa en un paso viable, pero no demuestra que RPP
+genere espontáneamente una alerta en esa misma trayectoria.
+
+Con el remolque desplazado −0,35 m, la repetición también llegó a meta.
+La primera orden fue 1.2 m/s tras 4.57 s de pared
+y la separación mínima estimada fue 0.86 m. Se descartó un intento
+previo de ese escenario porque el navegador de Nav2 falló durante el inicio.

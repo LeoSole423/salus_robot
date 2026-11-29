@@ -16,6 +16,7 @@ docker compose run --rm "${overlay[@]}" \
   -v "${experiment_dir}/../src/salus_navigation:/experiment_navigation:ro" \
   -e TRUCK_ORIENTATION_SOURCE="${TRUCK_ORIENTATION_SOURCE:-course_over_ground}" \
   -e TRUCK_CENTER_X_M="${TRUCK_CENTER_X_M:-14.5}" \
+  -e TRUCK_RESTART_BESIDE="${TRUCK_RESTART_BESIDE:-false}" \
   -e TRUCK_LONG_TRAILER="${TRUCK_LONG_TRAILER:-false}" \
   -e TRUCK_PHYSICAL_COLLISION="${TRUCK_PHYSICAL_COLLISION:-false}" \
   -e EXPERIMENTAL_COLLISION_HOLD="${EXPERIMENTAL_COLLISION_HOLD:-false}" \
@@ -49,7 +50,11 @@ export PYTHONPATH="/experiment_navigation:${PYTHONPATH}"
 smoke_start_launch truck "ros2 launch salus_bringup integration_sim.launch.py world:=/ros2_ws/src/salus_simulation/worlds/free.world nav2_params_file:=$params_file experimental_collision_hold:=$EXPERIMENTAL_COLLISION_HOLD orientation_source:=$TRUCK_ORIENTATION_SOURCE"
 if [[ "$TRUCK_LONG_TRAILER" == true ]]; then
   smoke_start_launch world_pose_bridge "ros2 run ros_gz_bridge parameter_bridge /world/salus_empty/pose/info@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V --ros-args -r /world/salus_empty/pose/info:=/truck/world_poses"
-  smoke_run truck_probe "python3 /experiment/probe_truck_sim.py --long-trailer --offset=${TRUCK_OFFSET_M}"
+  trailer_args=--long-trailer
+  if [[ "$TRUCK_RESTART_BESIDE" == true ]]; then
+    trailer_args+=" --restart-beside"
+  fi
+  smoke_run truck_probe "python3 /experiment/probe_truck_sim.py $trailer_args --offset=${TRUCK_OFFSET_M}"
 elif [[ "$EXPERIMENTAL_COLLISION_HOLD" == true ]]; then
   hold_args=--verify-collision-hold
   if [[ "$TRUCK_PHYSICAL_COLLISION" == true ]]; then

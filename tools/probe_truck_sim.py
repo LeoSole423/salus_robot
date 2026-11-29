@@ -72,10 +72,15 @@ def trailer_metrics(poses, x, y, length):
     }
 
 
-def run(node, offset, *, long_trailer=False):
+def run(node, offset, *, long_trailer=False, restart_beside=False):
     stamps = []
     events = []
     world_poses = []
+    controller_events = []
+    if restart_beside:
+        topic = "/controller_server/path_events"
+        alert = node.create_publisher(ControllerPathEvent, topic, 10)
+        node.create_subscription(ControllerPathEvent, topic, controller_events.append, 10)
     if long_trailer:
         def capture_pose(message):
             for item in message.transforms:
@@ -118,7 +123,35 @@ def run(node, offset, *, long_trailer=False):
     first_odom = len(node.raw_odom)
     first_world_pose = len(world_poses)
     spawn_truck(x, y, length)
-    end = time.monotonic() + (58 if long_trailer else 32)
+    first_restart_command = None
+    stopped_world_m = None
+    restart_delay_s = None
+    if restart_beside:
+        wait_for(node, lambda: world_poses[-1].position.x > x - length / 2 + 1.0
+                 and bool(controller_events), 35, "never reached the side of the trailer")
+        plan = controller_events[-1]
+        started = time.monotonic()
+        alert.publish(ControllerPathEvent(
+            stamp=node.get_clock().now().to_msg(), path_header=plan.path_header,
+            pose_count=plan.pose_count, plan_sequence=plan.plan_sequence,
+            kind=ControllerPathEvent.COLLISION_PREDICTED))
+        wait_for(node, lambda: any(e.code == "PREDICTED_COLLISION_LATCHED" for e in events),
+                 4, "no collision latch beside trailer")
+        index = len(node.final)
+        wait_for(node, lambda: abs(node.local_odom[-1].twist.twist.linear.x) <= .05,
+                 5, "rover did not come to rest beside trailer")
+        position = world_poses[-1].position
+        stopped_world_m = [position.x, position.y]
+        if not x - length / 2 < position.x < x + length / 2:
+            raise RuntimeError("the rover did not stop alongside the trailer")
+        wait_for(node, lambda: any(c.twist.linear.x > 0 for c in node.final[index:])
+                 and any(e.code == "COLLISION_HOLD_RELEASED" for e in events),
+                 25, "no autonomous restart beside trailer")
+        first_restart_command = next(c.twist.linear.x for c in node.final[index:] if c.twist.linear.x > 0)
+        restart_delay_s = time.monotonic() - started
+        if first_restart_command != 1.2:
+            raise RuntimeError(f"invalid first restart command: {first_restart_command} m/s")
+    end = time.monotonic() + (40 if restart_beside else 58 if long_trailer else 32)
     while time.monotonic() < end:
         rclpy.spin_once(node, timeout_sec=.1)
     state = get_state(node)
@@ -130,6 +163,9 @@ def run(node, offset, *, long_trailer=False):
     return {
         "truck_center_world_m": [x, y],
         "truck_length_m": length,
+        "first_restart_command_mps": first_restart_command,
+        "stopped_world_m": stopped_world_m,
+        "restart_wall_delay_s": restart_delay_s,
         "orientation_source": os.environ.get("TRUCK_ORIENTATION_SOURCE"),
         "target_map_m": [goal.pose.position.x, goal.pose.position.y],
         "lateral_error_from_road_axis_m": abs(final.y - origin.y),
@@ -225,6 +261,7 @@ def main():
     parser.add_argument("--verify-collision-hold", action="store_true")
     parser.add_argument("--physical-obstacle", action="store_true")
     parser.add_argument("--long-trailer", action="store_true")
+    parser.add_argument("--restart-beside", action="store_true")
     args = parser.parse_args()
     rclpy.init()
     node = NavigationSmoke()
@@ -232,10 +269,15 @@ def main():
     node.runtime = SmokeRuntime(node, "truck-probe", directory / "truck_runtime.json")
     try:
         result = (verify_collision_hold(node, physical_obstacle=args.physical_obstacle)
-                  if args.verify_collision_hold else run(node, args.offset, long_trailer=args.long_trailer))
+                  if args.verify_collision_hold else run(node, args.offset, long_trailer=args.long_trailer, restart_beside=args.restart_beside))
         output = directory / "truck_probe.json"
         output.write_text(json.dumps(result, indent=2) + "\n")
         print(json.dumps(result, indent=2))
+        if args.restart_beside and (
+            result["goal_result"] != 4 or not result["entire_footprint_passed_trailer"]
+            or result["minimum_footprint_gap_lower_bound_m"] < .35
+        ):
+            raise RuntimeError("restarted route did not complete the trailer bypass with margin")
     finally:
         node.destroy_node()
         rclpy.shutdown()
