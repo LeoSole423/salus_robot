@@ -408,3 +408,13 @@ rechazar un candidato por margen y terminó en estado abortado. La
 huella no llegó a ponerse al lado del remolque. Pasaron 501 pruebas
 funcionales de navegación y evaluación, y compiló el conjunto de
 paquetes salus_navigation, salus_incident y salus_bringup en Humble.
+
+La selección provisional del desvío valida que el punto bloqueado siga
+siendo elegible, busca el siguiente checkpoint real y conserva su vuelta,
+rol y acción. El resultado respeta el horizonte y deja intacta la ruta.
+En el perfil experimental, `/nav_command_server/hold_for_waypoint_bypass`
+(`std_srvs/Trigger`) aplica el freno y obliga a validar un plan posterior.
+El servicio exige que la meta anterior sea terminal y que el modo manual
+esté desactivado. Pasaron 28 pruebas focalizadas de ocupación, selección,
+cancelación y arbitraje. El ejecutor aún debe encadenar cancelación,
+enclavamiento, despacho provisional y confirmación de la omisión.

@@ -22,6 +22,7 @@ from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from robot_localization.srv import FromLL
 from sensor_msgs.msg import LaserScan, NavSatFix
+from std_srvs.srv import Trigger
 from salus_interfaces.msg import CmdVelFinal, ControllerPathEvent, NavEvent, NavTelemetry, PathHealth, ProjectedKeepoutState
 from salus_interfaces.srv import (
     EvaluatePathHealth, ValidateCollisionRestart,
@@ -260,6 +261,10 @@ class NavCommandServer(Node):
         self._path_guard_client = self.create_client(
             EvaluatePathHealth, "/path_health/evaluate", callback_group=self._client_group)
         if self._experimental_collision_hold:
+            self.create_service(
+                Trigger, "/nav_command_server/hold_for_waypoint_bypass",
+                self._on_hold_for_waypoint_bypass, callback_group=self._service_group,
+            )
             self._restart_client = self.create_client(
                 ValidateCollisionRestart, "/path_health/validate_collision_restart",
                 callback_group=self._client_group,
@@ -370,6 +375,21 @@ class NavCommandServer(Node):
     @staticmethod
     def _stamp_ns(stamp):
         return stamp.sec * 1_000_000_000 + stamp.nanosec
+
+    def _on_hold_for_waypoint_bypass(self, _request, response):
+        """Arm the existing restart gate after the obstructed goal is terminal."""
+        with self._lock:
+            if self._arbiter.manual_enabled or self._goal_active_locked():
+                response.message = "waypoint bypass requires autonomous mode and a terminal goal"
+                return response
+            self._collision_event = ControllerPathEvent(
+                stamp=self.get_clock().now().to_msg(), plan_sequence=self._restart_plan_sequence,
+            )
+            self._restart_permission = None
+            self._arbiter.latch_predicted_collision()
+            self._publish(self._arbiter.stop(CmdVelFinal.SOURCE_SAFETY, 100))
+            response.success = True
+        return response
 
     def _on_restart_odometry(self, message):
         with self._lock:

@@ -3,6 +3,7 @@
 import math
 
 from .restart_clearance import footprint_cells
+from .route_model import RouteChunk
 
 
 def eligible_checkpoint(point):
@@ -50,3 +51,37 @@ class WaypointOccupancy:
         return (self._key == key and self._first_stamp is not None
                 and self._last_stamp - self._first_stamp >= 1.0
                 and 0 <= now - self._received_at < 1.0)
+
+
+def bypass_checkpoint(route, chunk, occurrence, *, robot_xy, horizon_m):
+    """Build a provisional Nav2 goal at the next real checkpoint.
+
+    Leave the prepared route and the current chunk intact until the
+    replacement is authorized. Indices here refer to the expanded route.
+    """
+    offset, input_index, iteration = occurrence
+    if (not route.loop or not 0 <= offset < len(chunk.waypoints)
+            or not math.isfinite(horizon_m) or horizon_m <= 0):
+        return None
+    point = chunk.waypoints[offset]
+    if (not eligible_checkpoint(point) or point.input_index != input_index
+            or occurrence not in chunk.checkpoint_occurrences):
+        return None
+    total = len(route.waypoints)
+    origin = (chunk.start + offset) % total
+    if route.waypoints[origin] != point:
+        return None
+    for advance in range(1, total):
+        absolute = origin + advance
+        index = absolute % total
+        successor = route.waypoints[index]
+        if not successor.key:
+            continue
+        coords = (successor.map_x, successor.map_y)
+        if (any(value is None or not math.isfinite(value) for value in (*robot_xy, *coords))
+                or math.dist(robot_xy, coords) > horizon_m):
+            return None
+        # A hard successor remains a terminal goal and keeps its action.
+        next_iteration = iteration + absolute // total
+        return RouteChunk((successor,), index, index, next_iteration, (next_iteration,))
+    return None
