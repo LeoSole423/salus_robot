@@ -117,3 +117,33 @@ tiempo y p99 y ningún aumento de avisos del lazo. Conservar la confirmación
 corta como candidata solo si adelanta el replan ante el camión sin
 aumentar los replanteos espurios en los giros. Estos ensayos integrados
 quedan pendientes.
+
+### Primeras ejecuciones
+
+Se ejecutó la política `PathHealthPolicy` en Humble con una marca letal
+lejana, avance de 1,6 m/s y evaluaciones cada 50 ms. Se mantuvo la misma
+primera medición y se varió el tiempo de la segunda publicación. Estos
+tiempos se miden desde la primera observación ocupada.
+
+| Segunda publicación | Observación | Replan con 1,0 s | Replan con 0,5 s |
+|---|---|---:|---:|
+| 0,75 s | Ocupación persistente | 1,00 s | 0,75 s |
+| 1,00 s | Ocupación persistente | 1,00 s | 1,00 s |
+| 1,25 s | Ocupación persistente | 1,25 s | 1,25 s |
+| 0,75 s o 1,00 s | Marca aislada, siguiente mapa libre | Ninguno | Ninguno |
+
+Ambos perfiles Nav2 configuran la publicación del costmap global en 1 Hz.
+Dos mapas espaciados exactamente 1 s dan el mismo resultado. La diferencia
+aparece cuando el segundo mapa llega entre 0,5 y 1,0 s desde la primera
+evaluación ocupada. Esta prueba usa entradas sintéticas y no mide la
+cadencia efectiva de `/global_costmap/costmap_raw` ni los falsos positivos
+del LiDAR durante giros.
+
+El smoke `SMOKE_ROS_DOMAIN_ID=117 ./tools/smoke_route_recovery_sim.sh`
+pasó en Gazebo con Nav2 y el árbitro del overlay local. Verifica progreso
+parcial y recuperación tras inyectar un estado de colisión en una ruta.
+También pasó `SMOKE_ROS_DOMAIN_ID=118 ./tools/smoke_navigation_core_sim.sh`,
+que verifica una meta en calle libre, giro, cancelación y toma manual.
+Ambos smokes usan la política operativa del overlay con umbral de 1,0 s.
+La matriz de cuatro perfiles con un camión detectado por LiDAR y la
+variante de avance condicionado conectada al árbitro siguen pendientes.
