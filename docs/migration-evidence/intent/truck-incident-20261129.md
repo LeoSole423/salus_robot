@@ -59,3 +59,61 @@ Nav2 y el árbitro reales en simulación y medir el frenado del modelo de
 actuación. El bag completo permanece en la Jetson. Se procesaron extractos
 y no se ejecutó el replay completo en RViz. No se modificó la navegación
 operativa.
+
+## Comparación pendiente en simulación integrada
+
+El cambio `40855eee` (#306) conservó el plan activo ante una marca
+lejana aislada. La confirmación de ocupación y la autorización de avance
+se evaluarán como factores independientes. En el incidente, el replan ya
+había ocurrido cuando se degradó el margen y más tarde llegó la alerta RPP.
+El árbitro permite recibir órdenes autónomas mientras el estado es
+`REPLAN`.
+
+| Perfil | Confirmación de ocupación lejana | Autorización de avance |
+|---|---|---|
+| Base | ≥1,0 s y dos costmaps distintos | Política actual |
+| Confirmación corta | ≥0,5 s y dos costmaps distintos | Política actual |
+| Avance condicionado | ≥1,0 s y dos costmaps distintos | Margen de frenado y parada enclavada |
+| Combinado | ≥0,5 s y dos costmaps distintos | Margen de frenado y parada enclavada |
+
+Los 0,5 s son un valor experimental. Mantener en los cuatro perfiles la
+geometría corregida del LiDAR, los horizontes y el requisito de dos stamps
+distintos. Medir la demora efectiva entre costmaps, porque su cadencia
+puede hacer equivalentes los dos umbrales. Calcular el margen disponible
+sobre la huella barrida considerando velocidad, retardo y desaceleración
+del modelo de actuación. Limitar la velocidad mientras haya margen. Ante
+margen insuficiente, datos vencidos o alerta RPP, aplicar freno y sostener
+la parada hasta validar independientemente un plan generado después del
+bloqueo, con datos recientes y la huella libre. Si sigue bloqueado, sostener
+la parada y registrar la necesidad de intervención.
+
+Ejecutar los cuatro perfiles con las semillas 29, 33 y 47, las mismas
+poses iniciales y los mismos tiempos de aparición del obstáculo dentro
+de cada escenario:
+
+| Escenario | Qué debe revelar |
+|---|---|
+| Camión lateral como en el incidente | Si el desvío empieza antes y si se evita el pulso de avance tras la alerta. |
+| Paso transitable | Si la reanudación automática ocurre después de validar el desvío. |
+| Corredor bloqueado | Si el rover permanece detenido sin un plan válido. |
+| Paso transitable con percepción vencida | Si se mantiene la parada hasta recuperar datos y validar el plan. |
+| Giro libre con geometría corregida | Cuántos replanteos espurios aparecen con las observaciones normales. |
+| Mismo giro con una marca lejana de un solo costmap | Si se conserva el plan ante una observación aislada. |
+| Calle despejada | Si se conserva la finalización y el rendimiento de la misión. |
+
+Registrar el primer costmap ocupado, la confirmación, el replan, la
+validación y la reanudación con tiempos ROS. Comparar replanteos
+espurios, distancia mínima de la huella, contactos, distancia y tiempo
+de parada, órdenes positivas entre bloqueo y validación, finalización,
+p99 del intervalo de `/cmd_vel_final` y avisos del lazo de control.
+Usar el mismo escenario y semilla para cada diferencia contra la base.
+
+Exigir cero contactos y cero órdenes positivas después del bloqueo y
+antes de la validación para las variantes con avance condicionado.
+Exigir que reanuden en el paso transitable con percepción fresca y que
+permanezcan detenidas en el corredor bloqueado y durante la pérdida de
+frescura. En calle despejada, exigir finalización, hasta 10% de aumento en
+tiempo y p99 y ningún aumento de avisos del lazo. Conservar la confirmación
+corta como candidata solo si adelanta el replan ante el camión sin
+aumentar los replanteos espurios en los giros. Estos ensayos integrados
+quedan pendientes.
