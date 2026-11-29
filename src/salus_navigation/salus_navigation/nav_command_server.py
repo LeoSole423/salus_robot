@@ -16,6 +16,7 @@ from rcl_interfaces.msg import Log
 from rclpy.action import ActionClient
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup, ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
+from rclpy.clock import Clock, ClockType
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from robot_localization.srv import FromLL
@@ -76,6 +77,7 @@ class CommandArbiter:
         self.monitor_timeout_s = max(0.1, float(monitor_timeout_s))
         self.obstacle_detection_required = bool(obstacle_detection_required)
         self.manual_enabled = False
+        self.predicted_collision_latched = False
         self.manual_command: CmdVelFinal | None = None
         self.manual_stamp_s: float | None = None
         self.manual_timeout_stop_sent = False
@@ -124,9 +126,23 @@ class CommandArbiter:
         self.manual_timeout_stop_sent = False
         return self.manual_command
 
+    def latch_predicted_collision(self) -> bool:
+        if self.manual_enabled or self.predicted_collision_latched:
+            return False
+        self.predicted_collision_latched = True
+        return True
+
+    def collision_hold_output(self) -> CmdVelFinal | None:
+        if self.predicted_collision_latched and not self.manual_enabled:
+            return self.stop(CmdVelFinal.SOURCE_SAFETY, 100)
+        return None
+
     def automatic_output(self, message: Twist, now_s: float) -> tuple[CmdVelFinal | None, str]:
         if self.manual_enabled:
             return None, "manual_enabled"
+        hold = self.collision_hold_output()
+        if hold is not None:
+            return hold, "predicted_collision_latched"
         if self.obstacle_detection_required and not self.scan_is_fresh(now_s):
             return self.stop(CmdVelFinal.SOURCE_SAFETY), "scan_stale"
         if self.path_health_state == PathHealth.STOP_AND_WAIT:
@@ -169,6 +185,7 @@ class NavCommandServer(Node):
             "safety_scan_topic": "/scan_clean", "gps_topic": "/gps/fix",
             "path_health_topic": "/path_health",
             "obstacle_detection_required": True,
+            "experimental_collision_hold": False,
             "manual_cmd_timeout_s": 0.4, "collision_monitor_timeout_s": 1.0,
             "manual_watchdog_hz": 10.0, "nav_telemetry_hz": 5.0, "brake_hold_publish_hz": 10.0,
             "telemetry_topic": "/nav_command_server/telemetry", "event_topic": "/nav_command_server/events",
@@ -189,6 +206,7 @@ class NavCommandServer(Node):
             monitor_timeout_s=float(p("collision_monitor_timeout_s")),
             obstacle_detection_required=bool(p("obstacle_detection_required")),
         )
+        self._experimental_collision_hold = bool(p("experimental_collision_hold"))
         self._last_safe: Twist | None = None
         self._last_safe_stamp_s: float | None = None
         self._last_fix: NavSatFix | None = None
@@ -261,6 +279,11 @@ class NavCommandServer(Node):
             callback_group=self._client_group,
         )
         self.create_timer(1.0 / max(1.0, float(p("manual_watchdog_hz"))), self._manual_watchdog)
+        if self._experimental_collision_hold:
+            self.create_timer(
+                1.0 / max(1.0, float(p("brake_hold_publish_hz"))),
+                self._publish_collision_hold, clock=Clock(clock_type=ClockType.STEADY_TIME),
+            )
         self.create_timer(1.0 / max(1.0, float(p("nav_telemetry_hz"))), self._publish_telemetry)
         self._brake_hold_hz = max(1.0, float(p("brake_hold_publish_hz")))
         self.get_logger().info("nav command server ready: safe/manual commands and LL route chunks")
@@ -311,14 +334,32 @@ class NavCommandServer(Node):
             if stop:
                 # Publish within the mode lock so a takeover cannot interleave
                 # between deciding on an automatic stop and publishing it.
-                self._publish(self._arbiter.stop(
+                self._publish(self._arbiter.collision_hold_output() or self._arbiter.stop(
                     CmdVelFinal.SOURCE_SAFETY, 100 if message.reason.startswith("maneuver:") else 0))
 
+    def _publish_collision_hold(self) -> None:
+        with self._lock:
+            command = self._arbiter.collision_hold_output()
+            if command is not None:
+                self._publish(command)
+
     def _on_rosout(self, message: Log) -> None:
+        latched = False
         with self._lock:
             if self._goal_active_locked():
                 self._planner_failure.observe_log(
                     name=message.name, message=message.msg, now_s=time.monotonic())
+                if (
+                    self._experimental_collision_hold
+                    and message.name.rsplit(".", 1)[-1] == "controller_server"
+                    and "RegulatedPurePursuitController detected collision ahead" in message.msg
+                ):
+                    latched = self._arbiter.latch_predicted_collision()
+                    if latched:
+                        self._publish(self._arbiter.stop(CmdVelFinal.SOURCE_SAFETY, 100))
+        if latched:
+            self._event(DiagnosticStatus.ERROR, "PREDICTED_COLLISION_LATCHED",
+                        "active brake held after controller predicted a collision")
 
     def _on_projected_keepouts(self, message: ProjectedKeepoutState) -> None:
         with self._lock:
@@ -335,8 +376,8 @@ class NavCommandServer(Node):
             self._last_safe, self._last_safe_stamp_s = message, now_s
             command, reason = self._arbiter.automatic_output(message, now_s)
             self._failure_code, self._failure_component = (("SAFETY_SCAN_STALE", "perception") if reason == "scan_stale" else ("COLLISION_STOP", "collision_monitor") if reason == "collision_stop" else ("", ""))
-        if command is not None:
-            self._publish(command)
+            if command is not None:
+                self._publish(command)
         if reason == "scan_stale":
             self._event(DiagnosticStatus.ERROR, "SAFETY_SCAN_STALE", "automatic command stopped because /scan_clean is stale")
         elif reason == "path_health_stop":
@@ -364,7 +405,11 @@ class NavCommandServer(Node):
         def publish_hold() -> None:
             deadline = time.monotonic() + max(0.0, duration_s)
             while not cancel.is_set() and time.monotonic() < deadline:
-                self._publish(CommandArbiter.stop(CmdVelFinal.SOURCE_SAFETY, brake_pct))
+                with self._lock:
+                    if cancel.is_set():
+                        break
+                    self._publish(self._arbiter.collision_hold_output()
+                                  or CommandArbiter.stop(CmdVelFinal.SOURCE_SAFETY, brake_pct))
                 cancel.wait(1.0 / self._brake_hold_hz)
         threading.Thread(target=publish_hold, daemon=True, name="nav_brake_hold").start()
 

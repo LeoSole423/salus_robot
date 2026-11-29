@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import hashlib
 import math
+import struct
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 
 import rclpy
+from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from nav2_msgs.msg import Costmap
 from nav_msgs.msg import Path
 from rclpy.clock import Clock, ClockType
@@ -297,6 +300,8 @@ class PathHealthNode(Node):
         self.create_timer(0.1, self._tick_maneuver_wait,
                           clock=Clock(clock_type=ClockType.STEADY_TIME))
         self._costmap = None
+        self._last_evidence = {}
+        self._evidence_pub = self.create_publisher(DiagnosticArray, "/diagnostics", 10)
         self._keepout_revision = None
         self._policy = PathHealthPolicy(
             costmap_timeout_s=float(self.get_parameter("costmap_timeout_s").value),
@@ -321,6 +326,7 @@ class PathHealthNode(Node):
     def _on_costmap(self, message):
         self._costmap_frame = message.header.frame_id
         self._costmap = costmap_view_from_message(message)
+        self._costmap_received_ns = time.time_ns()
 
     def _on_keepouts(self, message):
         self._keepout_revision = int(message.revision)
@@ -334,6 +340,42 @@ class PathHealthNode(Node):
             message.reason = guard_reason(decision)
             message.wait_remaining_s = decision.remaining_s
             self._pub.publish(message)
+
+    def _publish_evaluation_evidence(self, request, message):
+        tick = time.monotonic()
+        previous = self._last_evidence.get(request.context)
+        stamp = request.path.header.stamp
+        stamp_ns = stamp.sec * 1_000_000_000 + stamp.nanosec
+        outcome = (message.state, message.reason, stamp_ns)
+        if previous and previous[0] == outcome and tick - previous[1] < 1.0:
+            return
+        self._last_evidence[request.context] = (outcome, tick)
+        digest = hashlib.sha256(request.path.header.frame_id.encode())
+        for pose in request.path.poses:
+            position = pose.pose.position
+            orientation = pose.pose.orientation
+            digest.update(struct.pack(
+                "<7d", position.x, position.y, position.z, orientation.x,
+                orientation.y, orientation.z, orientation.w,
+            ))
+        details = {
+            "context": request.context,
+            "reason": message.reason,
+            "path_sha256": digest.hexdigest(),
+            "path_stamp_ns": stamp_ns,
+            "raw_costmap_stamp_s": self._costmap.stamp_s if self._costmap else "",
+            "raw_costmap_received_unix_ns": getattr(self, "_costmap_received_ns", ""),
+            "raw_costmap_age_s": message.costmap_age_s,
+        }
+        status = DiagnosticStatus(
+            name="path_health/evaluation",
+            level=DiagnosticStatus.OK if message.state == PathHealth.KEEP_PATH else DiagnosticStatus.WARN,
+            message=message.reason,
+            values=[KeyValue(key=key, value=str(value)) for key, value in details.items()],
+        )
+        report = DiagnosticArray(status=[status])
+        report.header.stamp = message.stamp
+        self._evidence_pub.publish(report)
 
     def _on_evaluate(self, request, response):
         if request.context == EvaluatePathHealth.Request.RESET:
@@ -433,6 +475,7 @@ class PathHealthNode(Node):
         message.costmap_age_s, message.max_cost, message.checked_samples, message.cross_track_error_m = result.costmap_age_s, result.max_cost, result.checked_samples, result.cross_track_error_m
         message.wait_remaining_s = decision.remaining_s
         self._pub.publish(message)
+        self._publish_evaluation_evidence(request, message)
         response.health = PathHealth()
         response.health.stamp = message.stamp
         response.health.wait_remaining_s = decision.remaining_s

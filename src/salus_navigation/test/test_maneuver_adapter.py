@@ -12,6 +12,8 @@ from test_maneuver_guard import arc
 
 def node_fixture(monkeypatch):
     node = object.__new__(PathHealthNode)
+    node._last_evidence = {}
+    node._evidence_pub = NS(publish=lambda _message: None)
     node._policy = PathHealthPolicy()
     node._maneuver_config = ManeuverConfig(wait_s=5)
     node._maneuver_wait = ManeuverWait(node._maneuver_config)

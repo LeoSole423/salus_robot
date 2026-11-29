@@ -39,6 +39,7 @@ class Future:
 def make_server(*, handle=None, pending=False, manual=False, timeout_s=0.01):
     server = object.__new__(NavCommandServer)
     server._lock = threading.Lock()
+    server._experimental_collision_hold = False
     server._goal_epoch = 3
     server._planner_failure = PlannerFailureEvidence()
     server._planner_failure.begin_goal(3)

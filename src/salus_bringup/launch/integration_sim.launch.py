@@ -73,6 +73,7 @@ def generate_launch_description() -> LaunchDescription:
     return LaunchDescription(
         [
             DeclareLaunchArgument("use_sim_time", default_value="true"),
+            DeclareLaunchArgument("experimental_collision_hold", default_value="false"),
             DeclareLaunchArgument("incident_recording", default_value="false"),
             DeclareLaunchArgument("recordings_config", default_value=""),
             DeclareLaunchArgument("incident_root", default_value="runtime/incidents"),
@@ -363,7 +364,8 @@ def generate_launch_description() -> LaunchDescription:
                 condition=IfCondition(obstacle_detection_enabled),
             ),
             _include(
-                "salus_navigation", "safety_arbitration_sim.launch.py", common,
+                "salus_navigation", "safety_arbitration_sim.launch.py",
+                {**common, "experimental_collision_hold": LaunchConfiguration("experimental_collision_hold")},
                 condition=IfCondition(obstacle_detection_enabled),
             ),
             _include(

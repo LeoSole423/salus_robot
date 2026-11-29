@@ -7,6 +7,10 @@ docker compose run --rm \
   -e ROS_DOMAIN_ID="${SMOKE_ROS_DOMAIN_ID:-119}" \
   -e GZ_PARTITION="salus-truck-$$" -e IGN_PARTITION="salus-truck-$$" -e ROS_LOCALHOST_ONLY=1 \
   -v "${experiment_dir}/../src/salus_navigation/launch/navigation_core_sim.launch.py:/ros2_ws/build/salus_navigation/launch/navigation_core_sim.launch.py:ro" \
+  -v "${experiment_dir}/../src/salus_bringup/launch/integration_sim.launch.py:/ros2_ws/src/salus_bringup/launch/integration_sim.launch.py:ro" \
+  -v "${experiment_dir}/../src/salus_navigation/launch/safety_arbitration_sim.launch.py:/ros2_ws/build/salus_navigation/launch/safety_arbitration_sim.launch.py:ro" \
+  -v "${experiment_dir}/../src/salus_navigation:/experiment_navigation:ro" \
+  -e EXPERIMENTAL_COLLISION_HOLD="${EXPERIMENTAL_COLLISION_HOLD:-false}" \
   -e TRUCK_CONFIRMATION_S="${TRUCK_CONFIRMATION_S:-1.0}" \
   -e TRUCK_OFFSET_M="${TRUCK_OFFSET_M:--0.85}" \
   ros2 bash -lc '
@@ -20,6 +24,11 @@ trap '"'"'smoke_cleanup; rm -f "$params_file"'"'"' EXIT
 cp /ros2_ws/src/salus_navigation/config/nav2_core_sim.yaml "$params_file"
 printf "\npath_health:\n  ros__parameters:\n    far_persistence_s: %s\n" "$TRUCK_CONFIRMATION_S" >> "$params_file"
 smoke_note "truck_confirmation_s=$TRUCK_CONFIRMATION_S"
-smoke_start_launch truck "ros2 launch salus_bringup integration_sim.launch.py world:=/ros2_ws/src/salus_simulation/worlds/free.world nav2_params_file:=$params_file"
-smoke_run truck_probe "python3 /experiment/probe_truck_sim.py --offset=${TRUCK_OFFSET_M}"
+export PYTHONPATH="/experiment_navigation:${PYTHONPATH}"
+smoke_start_launch truck "ros2 launch salus_bringup integration_sim.launch.py world:=/ros2_ws/src/salus_simulation/worlds/free.world nav2_params_file:=$params_file experimental_collision_hold:=$EXPERIMENTAL_COLLISION_HOLD"
+if [[ "$EXPERIMENTAL_COLLISION_HOLD" == true ]]; then
+  smoke_run truck_probe "python3 /experiment/probe_truck_sim.py --verify-collision-hold"
+else
+  smoke_run truck_probe "python3 /experiment/probe_truck_sim.py --offset=${TRUCK_OFFSET_M}"
+fi
 '

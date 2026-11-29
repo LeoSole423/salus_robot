@@ -216,3 +216,34 @@ con el corredor bloqueado o la percepción vencida. El modelo sigue
 suponiendo que el rover puede sostener 0,8 m/s en movimiento y que
 obedece la orden de 1,2 m/s al arrancar. Queda por medir ambas respuestas
 físicas y validar la política con Nav2 y el árbitro.
+
+### Primera integración del enclavamiento
+
+`integration_sim.launch.py experimental_collision_hold:=true` habilita
+el prototipo. El valor por defecto es `false`. Recibe la alerta RPP
+por `/rosout` y la limita al logger de `controller_server` con meta
+activa. El árbitro emite cero y 100% de freno inmediatamente y mantiene
+la orden mediante un temporizador steady y al recibir comandos
+autónomos. Un cambio normal de estado del monitor o de `PathHealth`
+no libera el enclavamiento. El modo manual conserva autoridad. Al
+volver a autónomo se conserva el enclavamiento; para un nuevo ensayo
+se reinicia el nodo simulado.
+
+```bash
+EXPERIMENTAL_COLLISION_HOLD=true ./tools/probe_truck_sim.sh
+```
+
+El probe inyecta la alerta y reproduce pulsos positivos de 1,2 m/s
+mientras está activa una meta de Nav2. En Gazebo se observaron 31
+órdenes después del evento de enclavamiento, todas a cero y con 100%
+de freno. El escenario inyecta la alerta; todavía no valida la
+reproducción espontánea junto al camión.
+
+`/diagnostics`, ya grabado por la caja negra, incluye la evaluación de
+PathHealth con huella SHA-256 y timestamp del plan, contexto, motivo y
+timestamp, recepción y edad del costmap global raw observado. Es
+evidencia de evaluación, sin confirmación de `setPlan` del controlador.
+Quedan pendientes la señal tipada en RPP, la liberación con un plan
+nuevo validado a 1,2 m/s, la instrumentación de limpieza de mapas y el
+rodeo con margen integrado. Este prototipo todavía no es candidato
+a despliegue.

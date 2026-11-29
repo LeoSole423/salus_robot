@@ -9,7 +9,10 @@ from pathlib import Path
 import subprocess
 import time
 
+from geometry_msgs.msg import Twist
 from nav2_msgs.msg import Costmap
+from rcl_interfaces.msg import Log
+from salus_interfaces.msg import NavEvent
 import rclpy
 
 from smoke_navigation_core_sim import (
@@ -63,16 +66,49 @@ def run(node, offset):
     }
 
 
+def verify_collision_hold(node):
+    """Inject the observed alert and retry pulse with a live simulated goal."""
+    events = []
+    node.create_subscription(NavEvent, "/nav_command_server/events", events.append, 10)
+    alert = node.create_publisher(Log, "/rosout", 10)
+    retry = node.create_publisher(Twist, "/cmd_vel_safe", 10)
+    wait_for(node, lambda: node.startup.active and node.odom and node.raw_odom,
+             45, "simulated navigation startup incomplete")
+    wait_for(node, lambda: node.rviz_goal.get_subscription_count() > 0
+             and alert.get_subscription_count() > 0 and retry.get_subscription_count() > 0,
+             5, "missing simulated command connections")
+    node.rviz_goal.publish(rviz_goal_from_current_pose(node, forward_m=23.0))
+    wait_for(node, lambda: any(c.twist.linear.x > .2 for c in node.final),
+             15, "no initial autonomous advance")
+    alert.publish(Log(name="controller_server", level=40,
+                      msg="RegulatedPurePursuitController detected collision ahead!"))
+    wait_for(node, lambda: any(e.code == "PREDICTED_COLLISION_LATCHED" for e in events),
+             5, "no collision latch event")
+    first = len(node.final)
+    pulse = Twist()
+    pulse.linear.x = 1.2
+    for _ in range(12):
+        retry.publish(pulse)
+        until = time.monotonic() + .05
+        while time.monotonic() < until:
+            rclpy.spin_once(node, timeout_sec=.01)
+    samples = node.final[first:]
+    if not samples or any(c.twist.linear.x != 0. or c.brake_pct != 100 for c in samples):
+        raise RuntimeError("retry pulse escaped the collision hold")
+    return {"commands_after_latch": len(samples), "positive_commands": 0, "brake_pct": 100}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--offset", type=float, default=-.85)
+    parser.add_argument("--verify-collision-hold", action="store_true")
     args = parser.parse_args()
     rclpy.init()
     node = NavigationSmoke()
     directory = Path(os.environ.get("SMOKE_ARTIFACT_DIR", "."))
     node.runtime = SmokeRuntime(node, "truck-probe", directory / "truck_runtime.json")
     try:
-        result = run(node, args.offset)
+        result = verify_collision_hold(node) if args.verify_collision_hold else run(node, args.offset)
         output = directory / "truck_probe.json"
         output.write_text(json.dumps(result, indent=2) + "\n")
         print(json.dumps(result, indent=2))
