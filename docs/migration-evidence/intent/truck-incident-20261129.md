@@ -418,3 +418,38 @@ El servicio exige que la meta anterior sea terminal y que el modo manual
 esté desactivado. Pasaron 28 pruebas focalizadas de ocupación, selección,
 cancelación y arbitraje. El ejecutor aún debe encadenar cancelación,
 enclavamiento, despacho provisional y confirmación de la omisión.
+
+### Recuperación integrada hacia el checkpoint siguiente
+
+```bash
+EXPERIMENTAL_COLLISION_HOLD=true TRUCK_PATROL_BYPASS=true ./tools/probe_truck_sim.sh
+```
+
+El ejecutor verifica la ocupación, espera la cancelación terminal,
+solicita el enclavamiento y despacha solo el siguiente checkpoint real.
+La liberación del árbitro se correlaciona con el identificador devuelto
+por el servicio de enclavamiento. Solo entonces se emite
+`ROUTE_CHECKPOINT_SKIPPED`. El gateway lo guarda como evento de navegación
+asociado a la patrulla, sin crédito de visita. Si la verificación no
+termina dentro de la ventana experimental de 20 s, se conserva el
+checkpoint pendiente y se pausa la ruta para intervención.
+
+Al ubicar la meta en la cara trasera del remolque, la prueba con un
+obstáculo que apareció durante el avance confirmó ocupación y despachó
+el siguiente checkpoint, pero Smac tampoco encontró una ruta válida
+desde la posición de parada. El freno se mantuvo y no se emitió una
+omisión. Con el remolque ya estacionado al iniciar la misión, el ejecutor
+confirmó ocupación, recibió autorización del árbitro, omitió el
+checkpoint bloqueado y acreditó el siguiente sin intervención. El
+escenario usa los índices sintéticos de prueba 1 y 2 para representar
+los puntos de campo 36 y 37.
+
+Una repetición con la pose mundial de Gazebo confirmó que toda la
+huella pasó el remolque y el margen mínimo conservador fue 0,98 m
+(1,08 m lateral mientras la huella se solapaba longitudinalmente).
+
+En esa repetición se registraron 30 órdenes de velocidad cero desde
+el enclavamiento hasta la primera orden positiva de 1,2 m/s. La línea
+base con el mismo circuito y el remolque instalado terminó la meta
+bloqueada con un aborto y no acreditó el siguiente punto. Pasaron
+386 pruebas funcionales de navegación e historial en Humble.

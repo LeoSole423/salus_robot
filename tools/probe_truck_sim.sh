@@ -17,6 +17,9 @@ docker compose run --rm "${overlay[@]}" \
   -e TRUCK_ORIENTATION_SOURCE="${TRUCK_ORIENTATION_SOURCE:-course_over_ground}" \
   -e TRUCK_CENTER_X_M="${TRUCK_CENTER_X_M:-14.5}" \
   -e TRUCK_RESTART_BESIDE="${TRUCK_RESTART_BESIDE:-false}" \
+  -v "${experiment_dir}/../src/salus_navigation/launch/route_executor_sim.launch.py:/ros2_ws/build/salus_navigation/launch/route_executor_sim.launch.py:ro" \
+  -e TRUCK_SENSOR_SEED="${TRUCK_SENSOR_SEED:-29}" \
+  -e TRUCK_PATROL_BYPASS="${TRUCK_PATROL_BYPASS:-false}" \
   -e TRUCK_BLOCK_GOAL="${TRUCK_BLOCK_GOAL:-false}" \
   -e TRUCK_LONG_TRAILER="${TRUCK_LONG_TRAILER:-false}" \
   -e TRUCK_PHYSICAL_COLLISION="${TRUCK_PHYSICAL_COLLISION:-false}" \
@@ -37,10 +40,10 @@ elif [[ "$EXPERIMENTAL_COLLISION_HOLD" == true ]]; then
   if [[ "$TRUCK_PHYSICAL_COLLISION" == true ]]; then
     smoke_init truck-hold-obstacle
   else
-    smoke_init truck-hold-restart
+    smoke_init "truck-hold-restart-$ROS_DOMAIN_ID"
   fi
 else
-  smoke_init truck-baseline
+  smoke_init "truck-baseline-$ROS_DOMAIN_ID"
 fi
 params_file="$(mktemp --suffix=.yaml)"
 trap '"'"'smoke_cleanup; rm -f "$params_file"'"'"' EXIT
@@ -48,8 +51,15 @@ cp /experiment_navigation/config/nav2_core_sim.yaml "$params_file"
 printf "\npath_health:\n  ros__parameters:\n    far_persistence_s: %s\n" "$TRUCK_CONFIRMATION_S" >> "$params_file"
 smoke_note "truck_confirmation_s=$TRUCK_CONFIRMATION_S"
 export PYTHONPATH="/experiment_navigation:${PYTHONPATH}"
-smoke_start_launch truck "ros2 launch salus_bringup integration_sim.launch.py world:=/ros2_ws/src/salus_simulation/worlds/free.world nav2_params_file:=$params_file experimental_collision_hold:=$EXPERIMENTAL_COLLISION_HOLD orientation_source:=$TRUCK_ORIENTATION_SOURCE"
-if [[ "$TRUCK_LONG_TRAILER" == true ]]; then
+route_args=""
+if [[ "$TRUCK_PATROL_BYPASS" == true ]]; then
+  route_args="launch_routes:=true route_execution_mode:=single_checkpoint sim_sensor_seed:=$TRUCK_SENSOR_SEED"
+fi
+smoke_start_launch truck "ros2 launch salus_bringup integration_sim.launch.py world:=/ros2_ws/src/salus_simulation/worlds/free.world nav2_params_file:=$params_file experimental_collision_hold:=$EXPERIMENTAL_COLLISION_HOLD orientation_source:=$TRUCK_ORIENTATION_SOURCE $route_args"
+if [[ "$TRUCK_PATROL_BYPASS" == true ]]; then
+  smoke_start_launch world_pose_bridge "ros2 run ros_gz_bridge parameter_bridge /world/salus_empty/pose/info@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V --ros-args -r /world/salus_empty/pose/info:=/truck/world_poses"
+  smoke_run truck_probe "python3 /experiment/probe_waypoint_bypass.py"
+elif [[ "$TRUCK_LONG_TRAILER" == true ]]; then
   smoke_start_launch world_pose_bridge "ros2 run ros_gz_bridge parameter_bridge /world/salus_empty/pose/info@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V --ros-args -r /world/salus_empty/pose/info:=/truck/world_poses"
   trailer_args=--long-trailer
   if [[ "$TRUCK_RESTART_BESIDE" == true ]]; then

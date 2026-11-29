@@ -1,0 +1,88 @@
+"""Exercise a blocked checkpoint in a loop managed by the route executor."""
+
+import json
+import math
+import os
+from pathlib import Path
+
+import rclpy
+from geometry_msgs.msg import Pose
+from tf2_msgs.msg import TFMessage
+
+from probe_truck_sim import spawn_truck, trailer_metrics
+from salus_navigation.path_health import costmap_view_from_message
+from salus_navigation.restart_clearance import footprint_cells
+from smoke_route_executor_sim import LAT, LON, Smoke, call, request_from_pose, route_event
+from smoke_runtime import SmokeRuntime
+
+
+def main():
+    rclpy.init()
+    node = Smoke()
+    poses = []
+    def on_world_pose(message):
+        for item in message.transforms:
+            if item.child_frame_id == "salus_ackermann":
+                value = item.transform
+                pose = Pose()
+                pose.position.x = value.translation.x
+                pose.position.y = value.translation.y
+                pose.orientation = value.rotation
+                poses.append(pose)
+                return
+    node.create_subscription(TFMessage, "/truck/world_poses", on_world_pose, 10)
+    output = Path(os.environ["SMOKE_ARTIFACT_DIR"]) / "waypoint_bypass.json"
+    node.runtime = SmokeRuntime(node, "waypoint-bypass", output.with_suffix(".runtime.json"))
+    try:
+        node.runtime.wait("route ready", node.startup_ready, 45, stimulate=node.poll_bt_state)
+        node.runtime.wait("global pose", lambda: bool(node.odom), 5)
+        request = request_from_pose(node.odom[-1].pose.pose, loop=True)
+        points = [(-6., 0.), (8.8, -.85), (30., 0.), (36., 14.), (0., 16.)]
+        request.lats = [LAT + y / 111_320. for x, y in points]
+        request.lons = [LON + x / (111_320. * math.cos(math.radians(LAT))) for x, y in points]
+        request.yaws_deg = [math.nan] * len(points)
+        request.leg_spacing_m = 0.
+        request.waypoint_action_jsons = [""] * len(points)
+        node.runtime.wait("Gazebo world pose", lambda: bool(poses), 10)
+        spawn_truck(14.5, -.85, 12.)
+        initial_maps = len(node.global_costmaps)
+        node.runtime.wait("costmap sees parked truck",
+                          lambda: len(node.global_costmaps) >= initial_maps + 3, 12)
+        assert call(node, node.set, request).ok
+        enabled = os.environ.get("EXPERIMENTAL_COLLISION_HOLD") == "true"
+        try:
+            if not enabled:
+                node.runtime.wait("blocked goal aborts",
+                                  lambda: route_event(node, "GOAL_RESULT_ABORTED"), 55)
+                assert not route_event(node, "ROUTE_CHECKPOINT_REACHED", 2)
+                return
+            node.runtime.wait("next checkpoint reached",
+                              lambda: route_event(node, "ROUTE_CHECKPOINT_REACHED", 2), 55)
+        finally:
+            print("goal footprint cost counts:", [
+                {cost: cells.count(cost) for cost in (253, 254, 255)}
+                if (cells := footprint_cells(costmap_view_from_message(message), 8.81, -.85, 0., .35))
+                else None for message in node.global_costmaps[-20:]
+            ], flush=True)
+            output.write_text(json.dumps([
+                (e.code, {v.key: v.value for v in e.details}) for e in node.events
+                if e.code.startswith(("ROUTE_", "COLLISION_HOLD"))
+            ], indent=2) + "\n")
+        release = route_event(node, "COLLISION_HOLD_RELEASED")
+        hold_ns = int(next(item.value for item in release.details if item.key == "waypoint_hold_id"))
+        first_positive = next(command for stamp, command in node.final_stamped
+                              if stamp >= hold_ns and command.twist.linear.x > 0)
+        assert first_positive.twist.linear.x == 1.2
+        assert route_event(node, "ROUTE_CHECKPOINT_SKIPPED", 1)
+        assert not route_event(node, "ROUTE_CHECKPOINT_REACHED", 1)
+        metrics = trailer_metrics(poses, 14.5, -.85, 12.)
+        output.with_suffix(".metrics.json").write_text(json.dumps(metrics, indent=2) + "\n")
+        assert metrics["entire_footprint_passed_trailer"]
+        assert metrics["minimum_footprint_gap_lower_bound_m"] >= .35
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
+
+
+if __name__ == "__main__":
+    main()

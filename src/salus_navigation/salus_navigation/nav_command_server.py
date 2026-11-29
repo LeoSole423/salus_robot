@@ -210,6 +210,7 @@ class NavCommandServer(Node):
         )
         self._experimental_collision_hold = bool(p("experimental_collision_hold"))
         self._collision_event = None
+        self._waypoint_hold_id = ""
         self._restart_permission = None
         self._restart_pending = None
         self._restart_odometry = None
@@ -388,7 +389,9 @@ class NavCommandServer(Node):
             self._restart_permission = None
             self._arbiter.latch_predicted_collision()
             self._publish(self._arbiter.stop(CmdVelFinal.SOURCE_SAFETY, 100))
+            self._waypoint_hold_id = str(self._stamp_ns(self._collision_event.stamp))
             response.success = True
+            response.message = self._waypoint_hold_id
         return response
 
     def _on_restart_odometry(self, message):
@@ -503,7 +506,8 @@ class NavCommandServer(Node):
             self._last_safe, self._last_safe_stamp_s = message, now_s
             if self._experimental_collision_hold and self._try_restart_locked(message, now_s):
                 self._event(DiagnosticStatus.OK, "COLLISION_HOLD_RELEASED",
-                            "restart authorized at 1.2 m/s")
+                            "restart authorized at 1.2 m/s", waypoint_hold_id=self._waypoint_hold_id)
+                self._waypoint_hold_id = ""
                 return
             command, reason = self._arbiter.automatic_output(message, now_s)
             self._failure_code, self._failure_component = (("SAFETY_SCAN_STALE", "perception") if reason == "scan_stale" else ("COLLISION_STOP", "collision_monitor") if reason == "collision_stop" else ("", ""))

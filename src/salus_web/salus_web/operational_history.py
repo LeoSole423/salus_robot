@@ -18,11 +18,12 @@ FINISH = {"PATROL_AT_HOME": "home", "PATROL_MISSION_CANCELLED": "cancelled",
           "ROUTE_LOOP_CANCELLED": "cancelled", "ROUTE_LOOP_REPLACED": "replaced",
           "ROUTE_LOOP_COMPLETED": "completed"}
 CHECKPOINT = "ROUTE_CHECKPOINT_REACHED"
+SKIPPED_CHECKPOINT = "ROUTE_CHECKPOINT_SKIPPED"
 STOP_CODES = {"BRAKE_REQUESTED", "SAFETY_SCAN_STALE", "PATH_HEALTH_STOP",
               "MANUAL_WATCHDOG_STOP", "COLLISION_STOP", "ESTOP_ACTIVE"}
 PUBLIC_DETAILS = {"enabled", "phase", "route_status", "loop_index", "exit_index",
                   "brake_pct", "duration_s", "reason_code", "failure_code", "ros_stamp_ns",
-                  "stop_signal", "input_index", "loop_iteration", "route_mission_id",
+                  "stop_signal", "input_index", "next_input_index", "loop_iteration", "route_mission_id",
                   "gps_lat", "gps_lon", "gps_received_at", "gps_age_s", "gps_stamp_ns"}
 STATE_EVENTS = {"SAFETY_SCAN_STALE", "PATH_STOP_AND_WAIT", "PATH_HEALTH_STOP"}
 ROUTE_BLOCK_REASONS = {"PLANNER_U_TURN", "PLANNER_LOOP", "MANEUVER_GEOMETRY_INVALID",
@@ -126,6 +127,13 @@ class OperationalHistory:
                     "loop_iteration": details["loop_iteration"],
                     "ros_stamp_ns": details.get("ros_stamp_ns", 0),
                     "route_mission_id": route_id, **gps,
+                }, mission_id=details.get("parent_patrol_id") or route_id)
+            return
+        if code == SKIPPED_CHECKPOINT and component == "route_executor":
+            route_id = details.get("mission_id")
+            if route_id and all(key in details for key in ("input_index", "next_input_index", "loop_iteration")):
+                self.record(component, code, "navigation", severity, {
+                    **details, "route_mission_id": route_id,
                 }, mission_id=details.get("parent_patrol_id") or route_id)
             return
         if code in STATE_EVENTS:
