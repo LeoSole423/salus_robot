@@ -14,6 +14,7 @@ def node_fixture(monkeypatch):
     node = object.__new__(PathHealthNode)
     node._last_evidence = {}
     node._restart_evidence_enabled = False
+    node._restart_after_ns = 0
     node._evidence_pub = NS(publish=lambda _message: None)
     node._policy = PathHealthPolicy()
     node._maneuver_config = ManeuverConfig(wait_s=5)
@@ -103,3 +104,24 @@ def test_restart_evidence_reports_candidate_clearance_without_changing_admission
     assert values["restart_candidate_curvature"] == "0.0"
     assert values["restart_global_arc_clear"] == "True"
     assert values["restart_local_arc_clear"] == "True"
+
+
+def test_restart_validation_requires_new_candidate_and_both_post_collision_maps(monkeypatch):
+    from salus_interfaces.srv import ValidateCollisionRestart
+
+    node, _, _ = node_fixture(monkeypatch)
+    node._restart_evidence_enabled = True
+    node._restart_local_grid = ("odom", node._costmap)
+    request = EvaluatePathHealth.Request(
+        path=make_path(((0., 0.), (15., 0.))), context=EvaluatePathHealth.Request.CANDIDATE)
+    request.path.header.stamp.sec = 10
+    node._on_evaluate(request, EvaluatePathHealth.Response())
+    validation = ValidateCollisionRestart.Request(
+        path_header=request.path.header, pose_count=2, curvature=0.)
+    validation.blocked_at.sec = 9
+    assert node._on_validate_collision_restart(validation, ValidateCollisionRestart.Response()).clear
+    validation.blocked_at.sec = 10
+    assert not node._on_validate_collision_restart(validation, ValidateCollisionRestart.Response()).clear
+    validation.blocked_at.sec = 9
+    node._restart_local_grid = ("odom", CostmapView(10., 20, 20, -100., -100., 9., (0,) * 400))
+    assert not node._on_validate_collision_restart(validation, ValidateCollisionRestart.Response()).clear

@@ -26,7 +26,15 @@ if [[ -f /experiment_overlay/local_setup.bash ]]; then
   source /experiment_overlay/local_setup.bash
 fi
 source /ros2_ws/tools/smoke_harness.sh
-smoke_init truck-baseline
+if [[ "$EXPERIMENTAL_COLLISION_HOLD" == true ]]; then
+  if [[ "$TRUCK_PHYSICAL_COLLISION" == true ]]; then
+    smoke_init truck-hold-obstacle
+  else
+    smoke_init truck-hold-restart
+  fi
+else
+  smoke_init truck-baseline
+fi
 params_file="$(mktemp --suffix=.yaml)"
 trap '"'"'smoke_cleanup; rm -f "$params_file"'"'"' EXIT
 cp /experiment_navigation/config/nav2_core_sim.yaml "$params_file"

@@ -16,8 +16,8 @@ from nav_msgs.msg import Path
 from rclpy.clock import Clock, ClockType
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
-from salus_interfaces.msg import PathHealth, ProjectedKeepoutState
-from salus_interfaces.srv import EvaluatePathHealth
+from salus_interfaces.msg import ControllerPathEvent, PathHealth, ProjectedKeepoutState
+from salus_interfaces.srv import EvaluatePathHealth, ValidateCollisionRestart
 from tf2_ros import Buffer, TransformException, TransformListener
 
 from .restart_clearance import candidate_start_curvature, restart_arc_is_clear
@@ -305,9 +305,15 @@ class PathHealthNode(Node):
         self._restart_evidence_enabled = bool(
             self.declare_parameter("experimental_restart_evidence", False).value)
         self._restart_local_grid = None
+        self._restart_candidate = None
+        self._restart_after_ns = 0
         if self._restart_evidence_enabled:
             self.create_subscription(Costmap, "/local_costmap/costmap_raw",
                                      self._on_restart_local_costmap, 10)
+            self.create_subscription(ControllerPathEvent, "/controller_server/path_events",
+                                     self._on_restart_controller_event, 10)
+            self.create_service(ValidateCollisionRestart, "/path_health/validate_collision_restart",
+                                self._on_validate_collision_restart)
         self._evidence_pub = self.create_publisher(DiagnosticArray, "/diagnostics", 10)
         self._keepout_revision = None
         self._policy = PathHealthPolicy(
@@ -335,6 +341,11 @@ class PathHealthNode(Node):
         self._costmap = costmap_view_from_message(message)
         self._costmap_received_ns = time.time_ns()
 
+    def _on_restart_controller_event(self, message):
+        if message.kind == ControllerPathEvent.COLLISION_PREDICTED:
+            self._restart_after_ns = message.stamp.sec * 1_000_000_000 + message.stamp.nanosec
+            self._restart_candidate = None
+
     def _on_restart_local_costmap(self, message):
         self._restart_local_grid = (message.header.frame_id, costmap_view_from_message(message))
 
@@ -359,6 +370,53 @@ class PathHealthNode(Node):
         return restart_arc_is_clear(
             grid, x=position.x, y=position.y, yaw=yaw, curvature=curvature, now_s=now_s,
         )
+
+    def _on_validate_collision_restart(self, request, response):
+        candidate = self._restart_candidate
+        grid = self._costmap
+        local = self._restart_local_grid
+        if candidate is None or grid is None or local is None:
+            return response
+        path, goals = candidate
+        stamp = request.path_header.stamp
+        path_s = stamp.sec + stamp.nanosec * 1e-9
+        blocked = request.blocked_at
+        blocked_s = blocked.sec + blocked.nanosec * 1e-9
+        if (path.header != request.path_header or len(path.poses) != request.pose_count
+                or not min(path_s, grid.stamp_s, local[1].stamp_s) > blocked_s
+                or path.header.frame_id != self._costmap_frame):
+            return response
+        now_s = self.get_clock().now().nanoseconds * 1e-9
+        try:
+            transform = self._tf_buffer.lookup_transform_core(
+                path.header.frame_id, str(self.get_parameter("base_frame").value), rclpy.time.Time())
+        except TransformException:
+            return response
+        stamp = transform.header.stamp
+        if not 0 <= now_s - stamp.sec - stamp.nanosec * 1e-9 <= float(
+                self.get_parameter("tf_timeout_s").value):
+            return response
+        point = transform.transform.translation
+        q = transform.transform.rotation
+        yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y**2 + q.z**2))
+        maneuver = inspect_maneuver(
+            tuple((p.pose.position.x, p.pose.position.y) for p in path.poses),
+            robot_yaw=yaw, goals=goals, config=self._maneuver_config,
+        )
+        health = self._policy.evaluate(
+            path, robot_x=point.x, robot_y=point.y, costmap=grid,
+            now_s=now_s, track_active_state=False,
+        )
+        response.clear = (
+            not maneuver.reason and health.state == PathHealth.KEEP_PATH
+            and restart_arc_is_clear(
+                grid, x=point.x, y=point.y, yaw=yaw, curvature=request.curvature, now_s=now_s)
+            and self._local_restart_arc_is_clear(now_s, request.curvature)
+        )
+        if response.clear:
+            expiry_ns = int((min(grid.stamp_s, local[1].stamp_s) + 1.0) * 1e9)
+            response.valid_until.sec, response.valid_until.nanosec = divmod(expiry_ns, 1_000_000_000)
+        return response
 
     def _on_keepouts(self, message):
         self._keepout_revision = int(message.revision)
@@ -423,6 +481,7 @@ class PathHealthNode(Node):
 
     def _on_evaluate(self, request, response):
         if request.context == EvaluatePathHealth.Request.RESET:
+            self._restart_candidate = None
             self._maneuver_wait.reset()
             self._maneuver_key = None
             self._maneuver_progress_m = 0.0
@@ -440,7 +499,14 @@ class PathHealthNode(Node):
         key = None
         now_s = self.get_clock().now().nanoseconds * 1.0e-9
         path_frame = request.path.header.frame_id
-        if len(request.path.poses) < 2:
+        path_stamp = request.path.header.stamp
+        path_stamp_ns = path_stamp.sec * 1_000_000_000 + path_stamp.nanosec
+        if (self._restart_evidence_enabled and self._restart_after_ns
+                and request.context == EvaluatePathHealth.Request.ACTIVE
+                and path_stamp_ns <= self._restart_after_ns):
+            result = self._policy._result(PathHealth.REPLAN, "collision_requires_new_plan",
+                                          0.0, 0, 0, 0.0)
+        elif len(request.path.poses) < 2:
             # There is no active route on the first tick.  This is the one
             # deliberate reason to enter the planner branch without TF.
             result = self._policy._result(PathHealth.REPLAN, "path_missing", 0.0, 0, 0, 0.0)
@@ -521,6 +587,11 @@ class PathHealthNode(Node):
         message.costmap_age_s, message.max_cost, message.checked_samples, message.cross_track_error_m = result.costmap_age_s, result.max_cost, result.checked_samples, result.cross_track_error_m
         message.wait_remaining_s = decision.remaining_s
         self._pub.publish(message)
+        if self._restart_evidence_enabled and candidate:
+            self._restart_candidate = (
+                (request.path, tuple((p.pose.position.x, p.pose.position.y) for p in request.goals))
+                if result.state == PathHealth.KEEP_PATH else None
+            )
         self._publish_evaluation_evidence(request, message, evaluated_pose)
         response.health = PathHealth()
         response.health.stamp = message.stamp

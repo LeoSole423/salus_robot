@@ -13,6 +13,7 @@ from geometry_msgs.msg import PoseStamped, Twist
 from nav2_msgs.action import NavigateThroughPoses, NavigateToPose
 from nav2_msgs.msg import CollisionMonitorState
 from rcl_interfaces.msg import Log
+from nav_msgs.msg import Odometry
 from rclpy.action import ActionClient
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup, ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
@@ -23,7 +24,7 @@ from robot_localization.srv import FromLL
 from sensor_msgs.msg import LaserScan, NavSatFix
 from salus_interfaces.msg import CmdVelFinal, ControllerPathEvent, NavEvent, NavTelemetry, PathHealth, ProjectedKeepoutState
 from salus_interfaces.srv import (
-    EvaluatePathHealth,
+    EvaluatePathHealth, ValidateCollisionRestart,
     BrakeNav,
     CancelNavGoal,
     GetNavState,
@@ -207,6 +208,12 @@ class NavCommandServer(Node):
             obstacle_detection_required=bool(p("obstacle_detection_required")),
         )
         self._experimental_collision_hold = bool(p("experimental_collision_hold"))
+        self._collision_event = None
+        self._restart_permission = None
+        self._restart_pending = None
+        self._restart_odometry = None
+        self._restart_scan_stamp_ns = 0
+        self._restart_plan_sequence = 0
         self._last_safe: Twist | None = None
         self._last_safe_stamp_s: float | None = None
         self._last_fix: NavSatFix | None = None
@@ -252,6 +259,12 @@ class NavCommandServer(Node):
         self._client_group = ReentrantCallbackGroup()
         self._path_guard_client = self.create_client(
             EvaluatePathHealth, "/path_health/evaluate", callback_group=self._client_group)
+        if self._experimental_collision_hold:
+            self._restart_client = self.create_client(
+                ValidateCollisionRestart, "/path_health/validate_collision_restart",
+                callback_group=self._client_group,
+            )
+            self.create_subscription(Odometry, "/odometry/local", self._on_restart_odometry, 10)
         keepout_qos = QoSProfile(
             depth=1,
             reliability=ReliabilityPolicy.RELIABLE,
@@ -320,6 +333,7 @@ class NavCommandServer(Node):
                 (self.get_clock().now().nanoseconds - stamp_ns) / 1e9
                 if stamp_ns > 0 else math.inf
             )
+            self._restart_scan_stamp_ns = stamp_ns
             self._arbiter.set_scan_received(
                 self._now_s(), source_age_s=source_age_s
             )
@@ -342,6 +356,7 @@ class NavCommandServer(Node):
 
     def _publish_collision_hold(self) -> None:
         with self._lock:
+            self._collect_restart_validation_locked()
             command = self._arbiter.collision_hold_output()
             if command is not None:
                 self._publish(command)
@@ -352,16 +367,106 @@ class NavCommandServer(Node):
                 self._planner_failure.observe_log(
                     name=message.name, message=message.msg, now_s=time.monotonic())
 
-    def _on_controller_path_event(self, message: ControllerPathEvent) -> None:
-        if message.kind != ControllerPathEvent.COLLISION_PREDICTED:
-            return
+    @staticmethod
+    def _stamp_ns(stamp):
+        return stamp.sec * 1_000_000_000 + stamp.nanosec
+
+    def _on_restart_odometry(self, message):
         with self._lock:
-            if not self._goal_active_locked() or not self._arbiter.latch_predicted_collision():
+            self._restart_odometry = message
+
+    def _on_controller_path_event(self, message: ControllerPathEvent) -> None:
+        with self._lock:
+            if not self._goal_active_locked() or self._arbiter.manual_enabled:
                 return
+            if message.kind == ControllerPathEvent.PLAN_RECEIVED:
+                self._restart_plan_sequence = message.plan_sequence
+                self._restart_permission = None
+                return
+            if message.kind == ControllerPathEvent.COMMAND_PREVIEW:
+                self._request_restart_validation_locked(message)
+                return
+            if message.kind != ControllerPathEvent.COLLISION_PREDICTED:
+                return
+            self._collision_event = message
+            self._restart_permission = None
+            first = self._arbiter.latch_predicted_collision()
             self._publish(self._arbiter.stop(CmdVelFinal.SOURCE_SAFETY, 100))
-        self._event(DiagnosticStatus.ERROR, "PREDICTED_COLLISION_LATCHED",
-                    "active brake held after controller predicted a collision",
-                    plan_sequence=message.plan_sequence)
+        if first:
+            self._event(DiagnosticStatus.ERROR, "PREDICTED_COLLISION_LATCHED",
+                        "active brake held after controller predicted a collision",
+                        plan_sequence=message.plan_sequence)
+
+    def _request_restart_validation_locked(self, message):
+        collision = self._collision_event
+        now_ns = self.get_clock().now().nanoseconds
+        if (not self._arbiter.predicted_collision_latched or collision is None
+                or message.plan_sequence != self._restart_plan_sequence
+                or message.plan_sequence <= collision.plan_sequence
+                or self._stamp_ns(message.path_header.stamp) <= self._stamp_ns(collision.stamp)
+                or not 0 <= now_ns - self._stamp_ns(message.stamp) <= 200_000_000
+                or not math.isfinite(message.curvature)
+                or not self._restart_client.service_is_ready()):
+            return
+        if self._restart_pending is not None:
+            if self._now_s() - self._restart_pending[1] <= .25:
+                return
+            self._restart_client.remove_pending_request(self._restart_pending[0])
+            self._restart_pending = None
+        request = ValidateCollisionRestart.Request(
+            path_header=message.path_header, pose_count=message.pose_count,
+            blocked_at=collision.stamp, curvature=message.curvature,
+        )
+        started = self._now_s()
+        future = self._restart_client.call_async(request)
+        self._restart_pending = (future, started)
+        # Consume the completed future from the existing steady timer. That
+        # keeps callback and command publication ordering under the same lock.
+        self._restart_request = (message, collision, self._goal_epoch)
+
+    def _collect_restart_validation_locked(self):
+        if self._restart_pending is None:
+            return
+        future, started = self._restart_pending
+        if not future.done():
+            return
+        self._restart_pending = None
+        preview, collision, goal_epoch = self._restart_request
+        if (self._now_s() - started > .25 or future.cancelled() or future.exception() is not None
+                or collision is not self._collision_event or goal_epoch != self._goal_epoch
+                or preview.plan_sequence != self._restart_plan_sequence
+                or self._arbiter.manual_enabled or self._goal_cancel_requested
+                or not self._goal_active_locked() or not future.result().clear):
+            return
+        self._restart_permission = (
+            preview.curvature, started, goal_epoch, self._stamp_ns(future.result().valid_until),
+        )
+
+    def _try_restart_locked(self, message, now_s):
+        permission = self._restart_permission
+        odom = self._restart_odometry
+        if (permission is None or odom is None or self._collision_event is None
+                or self._restart_scan_stamp_ns <= self._stamp_ns(self._collision_event.stamp)
+                or not self._arbiter.predicted_collision_latched
+                or self._arbiter.manual_enabled or self._goal_cancel_requested
+                or not self._goal_active_locked() or not self._arbiter.scan_is_fresh(now_s)
+                or self._arbiter.monitor_action == CollisionMonitorState.STOP
+                or self._arbiter.path_health_state != PathHealth.KEEP_PATH
+                or message.linear.x < 1.2 or not math.isfinite(message.linear.x)
+                or not math.isfinite(message.angular.z)):
+            return False
+        curvature, started, goal_epoch, expiry_ns = permission
+        now_ns = self.get_clock().now().nanoseconds
+        age_ns = now_ns - self._stamp_ns(odom.header.stamp)
+        if (goal_epoch != self._goal_epoch or now_s - started > .25 or now_ns >= expiry_ns
+                or not 0 <= age_ns <= 250_000_000
+                or not abs(odom.twist.twist.linear.x) <= .05
+                or not abs(message.angular.z / message.linear.x - curvature) <= 1e-6):
+            return False
+        self._restart_permission = None
+        self._arbiter.predicted_collision_latched = False
+        self._publish(self._arbiter.command(1.2, 1.2 * curvature, 0, CmdVelFinal.SOURCE_AUTO))
+        return True
 
     def _on_projected_keepouts(self, message: ProjectedKeepoutState) -> None:
         with self._lock:
@@ -376,6 +481,10 @@ class NavCommandServer(Node):
         with self._lock:
             now_s = self._now_s()
             self._last_safe, self._last_safe_stamp_s = message, now_s
+            if self._experimental_collision_hold and self._try_restart_locked(message, now_s):
+                self._event(DiagnosticStatus.OK, "COLLISION_HOLD_RELEASED",
+                            "restart authorized at 1.2 m/s")
+                return
             command, reason = self._arbiter.automatic_output(message, now_s)
             self._failure_code, self._failure_component = (("SAFETY_SCAN_STALE", "perception") if reason == "scan_stale" else ("COLLISION_STOP", "collision_monitor") if reason == "collision_stop" else ("", ""))
             if command is not None:
@@ -465,6 +574,9 @@ class NavCommandServer(Node):
             if self._brake_cancel is not None:
                 self._brake_cancel.set()
                 self._brake_cancel = None
+            if self._experimental_collision_hold:
+                self._restart_permission = None
+                self._restart_pending = None
             self._arbiter.set_manual_mode(request.enabled)
             response.enabled_after = self._arbiter.manual_enabled
         response.ok, response.error = True, ""

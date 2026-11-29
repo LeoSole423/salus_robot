@@ -57,6 +57,8 @@ public:
     plan_event_.path_header = path.header;
     plan_event_.pose_count = static_cast<uint32_t>(path.poses.size());
     ++plan_event_.plan_sequence;
+    last_preview_ns_ = 0;
+    plan_event_.curvature = 0.;
     publish(Event::PLAN_RECEIVED);
   }
 
@@ -65,7 +67,14 @@ public:
     nav2_core::GoalChecker * goal_checker) override
   {
     try {
-      return Base::computeVelocityCommands(pose, speed, goal_checker);
+      auto command = Base::computeVelocityCommands(pose, speed, goal_checker);
+      const auto now_ns = clock_->now().nanoseconds();
+      if (command.twist.linear.x > 0. && now_ns - last_preview_ns_ >= 200000000) {
+        last_preview_ns_ = now_ns;
+        plan_event_.curvature = command.twist.angular.z / command.twist.linear.x;
+        publish(Event::COMMAND_PREVIEW);
+      }
+      return command;
     } catch (const nav2_core::PlannerException & error) {
       // Humble uses PlannerException for several failures, with no collision subtype.
       if (std::string_view(error.what()) ==
@@ -86,6 +95,7 @@ private:
   }
 
   Event plan_event_;
+  int64_t last_preview_ns_{0};
   rclcpp::Clock::SharedPtr clock_;
   rclcpp_lifecycle::LifecyclePublisher<Event>::SharedPtr publisher_;
 };

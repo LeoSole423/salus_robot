@@ -100,7 +100,8 @@ def verify_collision_hold(node, *, physical_obstacle=False):
             10, "physical obstacle did not produce an RPP prediction")
     else:
         alert.publish(ControllerPathEvent(
-            stamp=plan.stamp, path_header=plan.path_header, pose_count=plan.pose_count,
+            stamp=node.get_clock().now().to_msg(), path_header=plan.path_header,
+            pose_count=plan.pose_count,
             plan_sequence=plan.plan_sequence, kind=ControllerPathEvent.COLLISION_PREDICTED))
     wait_for(node, lambda: any(e.code == "PREDICTED_COLLISION_LATCHED" for e in events),
              5, "no collision latch event")
@@ -125,9 +126,19 @@ def verify_collision_hold(node, *, physical_obstacle=False):
     samples = node.final[first:]
     if not samples or any(c.twist.linear.x != 0. or c.brake_pct != 100 for c in samples):
         raise RuntimeError("retry pulse escaped the collision hold")
+    restart_speed = None
+    if not physical_obstacle:
+        wait_for(node, lambda: any(e.code == "COLLISION_HOLD_RELEASED" for e in events)
+                 and any(c.twist.linear.x > 0 for c in node.final[first:]),
+                 16, "clear-world restart could not be validated")
+        restart_speed = next(c.twist.linear.x for c in node.final[first:] if c.twist.linear.x > 0)
+        if restart_speed != 1.2:
+            raise RuntimeError(f"first restart command was {restart_speed} m/s")
+
     return {"commands_after_latch": len(samples), "positive_commands": 0, "brake_pct": 100,
             "physical_obstacle": physical_obstacle,
             "restart_evidence": restart_evidence[-1],
+            "first_restart_command_mps": restart_speed,
             "controller_plan_sequence": evidence.plan_sequence,
             "controller_plan_poses": evidence.pose_count}
 

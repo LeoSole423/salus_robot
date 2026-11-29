@@ -293,3 +293,27 @@ La estimación toma el primer punto del candidato a partir de 2,3 m y
 aún no usa la curvatura efectiva de RPP. Los
 diagnósticos se publican en el perfil experimental y no autorizan
 movimiento. El enclavamiento sigue vigente hasta reiniciar el ensayo.
+
+### Liberación experimental con un plan posterior a la colisión
+
+El plugin emite `COMMAND_PREVIEW` para comandos positivos exitosos de
+RPP, hasta 5 Hz. La evidencia incluye la curvatura efectiva y el plan
+cargado. PathHealth pide replantear cuando el plan activo precede a la
+última alerta. La validación de reanudación compara el header y número
+de poses con el candidato admitido, vuelve a evaluarlo y comprueba el
+arco a 1,2 m/s con ambos costmaps posteriores a la alerta. El permiso
+caduca en 250 ms de reloj monotónico o al vencer uno de los mapas,
+lo que ocurra primero. El árbitro exige escaneo posterior a la alerta,
+odometría reciente con el rover detenido, la misma meta y el mismo
+plan cargado. Libera solo al recibir un comando seguro coherente con
+el arco validado y emite 1,2 m/s en la primera orden.
+
+El probe sin obstáculo inyecta la alerta y verifica que el freno
+bloquee los pulsos antes de la reanudación. En modo obstáculo físico,
+la alerta proviene de RPP y el probe verifica que los pulsos de
+reintento queden bloqueados durante la ventana de prueba. La prueba
+de calle libre no acredita un rodeo que ya haya despejado un camión.
+Quedan pendientes el rodeo completo, las pruebas de rendimiento y
+el registro de limpiezas de costmap con su relación a nuevas
+observaciones. La función sigue habilitada solo por el perfil
+experimental de simulación.
