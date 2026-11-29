@@ -21,7 +21,7 @@ from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from robot_localization.srv import FromLL
 from sensor_msgs.msg import LaserScan, NavSatFix
-from salus_interfaces.msg import CmdVelFinal, NavEvent, NavTelemetry, PathHealth, ProjectedKeepoutState
+from salus_interfaces.msg import CmdVelFinal, ControllerPathEvent, NavEvent, NavTelemetry, PathHealth, ProjectedKeepoutState
 from salus_interfaces.srv import (
     EvaluatePathHealth,
     BrakeNav,
@@ -244,6 +244,9 @@ class NavCommandServer(Node):
         self.create_subscription(NavSatFix, str(p("gps_topic")), self._on_gps, qos_profile_sensor_data)
         self.create_subscription(PathHealth, str(p("path_health_topic")), self._on_path_health, 10)
         self.create_subscription(Log, "/rosout", self._on_rosout, 10)
+        if self._experimental_collision_hold:
+            self.create_subscription(ControllerPathEvent, "/controller_server/path_events",
+                                     self._on_controller_path_event, 10)
         self.create_subscription(PoseStamped, str(p("rviz_goal_topic")), self._on_rviz_goal, 10)
         self._service_group = MutuallyExclusiveCallbackGroup()
         self._client_group = ReentrantCallbackGroup()
@@ -344,22 +347,21 @@ class NavCommandServer(Node):
                 self._publish(command)
 
     def _on_rosout(self, message: Log) -> None:
-        latched = False
         with self._lock:
             if self._goal_active_locked():
                 self._planner_failure.observe_log(
                     name=message.name, message=message.msg, now_s=time.monotonic())
-                if (
-                    self._experimental_collision_hold
-                    and message.name.rsplit(".", 1)[-1] == "controller_server"
-                    and "RegulatedPurePursuitController detected collision ahead" in message.msg
-                ):
-                    latched = self._arbiter.latch_predicted_collision()
-                    if latched:
-                        self._publish(self._arbiter.stop(CmdVelFinal.SOURCE_SAFETY, 100))
-        if latched:
-            self._event(DiagnosticStatus.ERROR, "PREDICTED_COLLISION_LATCHED",
-                        "active brake held after controller predicted a collision")
+
+    def _on_controller_path_event(self, message: ControllerPathEvent) -> None:
+        if message.kind != ControllerPathEvent.COLLISION_PREDICTED:
+            return
+        with self._lock:
+            if not self._goal_active_locked() or not self._arbiter.latch_predicted_collision():
+                return
+            self._publish(self._arbiter.stop(CmdVelFinal.SOURCE_SAFETY, 100))
+        self._event(DiagnosticStatus.ERROR, "PREDICTED_COLLISION_LATCHED",
+                    "active brake held after controller predicted a collision",
+                    plan_sequence=message.plan_sequence)
 
     def _on_projected_keepouts(self, message: ProjectedKeepoutState) -> None:
         with self._lock:

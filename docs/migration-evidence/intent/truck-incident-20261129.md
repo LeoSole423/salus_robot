@@ -247,3 +247,31 @@ Quedan pendientes la señal tipada en RPP, la liberación con un plan
 nuevo validado a 1,2 m/s, la instrumentación de limpieza de mapas y el
 rodeo con margen integrado. Este prototipo todavía no es candidato
 a despliegue.
+
+### Señal del controlador y prueba con obstáculo físico
+
+Con `experimental_collision_hold:=true`, el bringup de simulación carga
+`ObservedRpp`. Este plugin delega el seguimiento a RPP y publica
+`salus_interfaces/ControllerPathEvent` en
+`/controller_server/path_events` (reliable, volatile, profundidad 10).
+`PLAN_RECEIVED` sale después de `setPlan` e incluye secuencia del
+controlador, header original del plan y número de poses.
+`COLLISION_PREDICTED` conserva esa identidad y se emite antes de
+repropagar la excepción a Nav2. Humble usa la misma clase de excepción
+para fallos distintos, por lo que el adaptador reconoce el mensaje de
+colisión en el punto de captura. El árbitro usa el evento tipado.
+El grabador incluye el tópico y conserva compatibilidad con el disparo
+por `/rosout` del controlador anterior.
+
+```bash
+EXPERIMENTAL_COLLISION_HOLD=true TRUCK_PHYSICAL_COLLISION=true \
+  ./tools/probe_truck_sim.sh
+```
+
+Con la pila de simulación en ejecución, el probe coloca la caja física
+delante del rover durante una meta activa y espera la predicción
+espontánea de RPP. Después inyecta los pulsos de 1,2 m/s para comprobar el
+árbitro. Esto valida el disparo por LiDAR y mapa local y el bloqueo de la
+orden repetida. El rodeo lateral completo y la reanudación validada a
+1,2 m/s quedan pendientes. El parámetro permanece apagado de forma
+predeterminada.

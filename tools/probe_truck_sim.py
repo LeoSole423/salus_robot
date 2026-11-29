@@ -11,14 +11,29 @@ import time
 
 from geometry_msgs.msg import Twist
 from nav2_msgs.msg import Costmap
-from rcl_interfaces.msg import Log
-from salus_interfaces.msg import NavEvent
+from salus_interfaces.msg import ControllerPathEvent, NavEvent
 import rclpy
 
 from smoke_navigation_core_sim import (
     NavigationSmoke, get_state, rviz_goal_from_current_pose, wait_for,
 )
 from smoke_runtime import SmokeRuntime
+
+
+def spawn_truck(x, y):
+    sdf = ('<sdf version="1.6"><model name="truck_proxy"><static>true</static>'
+           '<link name="body"><collision name="collision"><geometry><box>'
+           '<size>4 2.5 2</size></box></geometry></collision><visual name="visual">'
+           '<geometry><box><size>4 2.5 2</size></box></geometry></visual></link>'
+           '</model></sdf>')
+    result = subprocess.run(
+        ["ign", "service", "-s", "/world/salus_empty/create", "--reqtype",
+         "ignition.msgs.EntityFactory", "--reptype", "ignition.msgs.Boolean",
+         "--timeout", "5000", "--req",
+         f"sdf: {json.dumps(sdf)} pose: {{position: {{x: {x} y: {y} z: 1}} "
+         "orientation: {w: 1}}"], capture_output=True, text=True, timeout=8, check=True)
+    if "data: true" not in result.stdout:
+        raise RuntimeError(f"Gazebo refused truck spawn: {result.stdout} {result.stderr}")
 
 
 def run(node, offset):
@@ -35,21 +50,9 @@ def run(node, offset):
     node.rviz_goal.publish(rviz_goal_from_current_pose(node, forward_m=23.0))
     wait_for(node, lambda: node.plans and any(c.twist.linear.x > .2 for c in node.final),
              15, "no initial plan or autonomous advance")
-    sdf = ('<sdf version="1.6"><model name="truck_proxy"><static>true</static>'
-           '<link name="body"><collision name="collision"><geometry><box>'
-           '<size>4 2.5 2</size></box></geometry></collision><visual name="visual">'
-           '<geometry><box><size>4 2.5 2</size></box></geometry></visual></link>'
-           '</model></sdf>')
     x, y = origin.x + 10.5, origin.y + offset
     before = len(node.path_health)
-    result = subprocess.run(
-        ["ign", "service", "-s", "/world/salus_empty/create", "--reqtype",
-         "ignition.msgs.EntityFactory", "--reptype", "ignition.msgs.Boolean",
-         "--timeout", "5000", "--req",
-         f"sdf: {json.dumps(sdf)} pose: {{position: {{x: {x} y: {y} z: 1}} "
-         "orientation: {w: 1}}"], capture_output=True, text=True, timeout=8, check=True)
-    if "data: true" not in result.stdout:
-        raise RuntimeError(f"Gazebo refused truck spawn: {result.stdout} {result.stderr}")
+    spawn_truck(x, y)
     end = time.monotonic() + 32
     while time.monotonic() < end:
         rclpy.spin_once(node, timeout_sec=.1)
@@ -66,11 +69,14 @@ def run(node, offset):
     }
 
 
-def verify_collision_hold(node):
-    """Inject the observed alert and retry pulse with a live simulated goal."""
+def verify_collision_hold(node, *, physical_obstacle=False):
+    """Exercise the collision hold and retry pulse with a live simulated goal."""
     events = []
     node.create_subscription(NavEvent, "/nav_command_server/events", events.append, 10)
-    alert = node.create_publisher(Log, "/rosout", 10)
+    controller_events = []
+    topic = "/controller_server/path_events"
+    node.create_subscription(ControllerPathEvent, topic, controller_events.append, 10)
+    alert = node.create_publisher(ControllerPathEvent, topic, 10)
     retry = node.create_publisher(Twist, "/cmd_vel_safe", 10)
     wait_for(node, lambda: node.startup.active and node.odom and node.raw_odom,
              45, "simulated navigation startup incomplete")
@@ -80,10 +86,23 @@ def verify_collision_hold(node):
     node.rviz_goal.publish(rviz_goal_from_current_pose(node, forward_m=23.0))
     wait_for(node, lambda: any(c.twist.linear.x > .2 for c in node.final),
              15, "no initial autonomous advance")
-    alert.publish(Log(name="controller_server", level=40,
-                      msg="RegulatedPurePursuitController detected collision ahead!"))
+    wait_for(node, lambda: any(e.kind == ControllerPathEvent.PLAN_RECEIVED for e in controller_events),
+             5, "controller did not report accepting a plan")
+    plan = next(e for e in controller_events if e.kind == ControllerPathEvent.PLAN_RECEIVED)
+    if physical_obstacle:
+        position = node.raw_odom[-1].pose.pose.position
+        spawn_truck(position.x + 3.2, position.y)
+        wait_for(node, lambda: any(
+            e.kind == ControllerPathEvent.COLLISION_PREDICTED for e in controller_events),
+            10, "physical obstacle did not produce an RPP prediction")
+    else:
+        alert.publish(ControllerPathEvent(
+            stamp=plan.stamp, path_header=plan.path_header, pose_count=plan.pose_count,
+            plan_sequence=plan.plan_sequence, kind=ControllerPathEvent.COLLISION_PREDICTED))
     wait_for(node, lambda: any(e.code == "PREDICTED_COLLISION_LATCHED" for e in events),
              5, "no collision latch event")
+    evidence = next(
+        (e for e in controller_events if e.kind == ControllerPathEvent.COLLISION_PREDICTED), plan)
     first = len(node.final)
     pulse = Twist()
     pulse.linear.x = 1.2
@@ -95,20 +114,25 @@ def verify_collision_hold(node):
     samples = node.final[first:]
     if not samples or any(c.twist.linear.x != 0. or c.brake_pct != 100 for c in samples):
         raise RuntimeError("retry pulse escaped the collision hold")
-    return {"commands_after_latch": len(samples), "positive_commands": 0, "brake_pct": 100}
+    return {"commands_after_latch": len(samples), "positive_commands": 0, "brake_pct": 100,
+            "physical_obstacle": physical_obstacle,
+            "controller_plan_sequence": evidence.plan_sequence,
+            "controller_plan_poses": evidence.pose_count}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--offset", type=float, default=-.85)
     parser.add_argument("--verify-collision-hold", action="store_true")
+    parser.add_argument("--physical-obstacle", action="store_true")
     args = parser.parse_args()
     rclpy.init()
     node = NavigationSmoke()
     directory = Path(os.environ.get("SMOKE_ARTIFACT_DIR", "."))
     node.runtime = SmokeRuntime(node, "truck-probe", directory / "truck_runtime.json")
     try:
-        result = verify_collision_hold(node) if args.verify_collision_hold else run(node, args.offset)
+        result = (verify_collision_hold(node, physical_obstacle=args.physical_obstacle)
+                  if args.verify_collision_hold else run(node, args.offset))
         output = directory / "truck_probe.json"
         output.write_text(json.dumps(result, indent=2) + "\n")
         print(json.dumps(result, indent=2))

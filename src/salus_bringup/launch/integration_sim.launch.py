@@ -23,6 +23,7 @@ def _include(package: str, launch_file: str, arguments=None, condition=None):
 
 def generate_launch_description() -> LaunchDescription:
     use_sim_time = LaunchConfiguration("use_sim_time")
+    experimental_collision_hold = LaunchConfiguration("experimental_collision_hold")
     gz_args = LaunchConfiguration("gz_args")
     world = LaunchConfiguration("world")
     spawn_x = LaunchConfiguration("spawn_x")
@@ -365,7 +366,7 @@ def generate_launch_description() -> LaunchDescription:
             ),
             _include(
                 "salus_navigation", "safety_arbitration_sim.launch.py",
-                {**common, "experimental_collision_hold": LaunchConfiguration("experimental_collision_hold")},
+                {**common, "experimental_collision_hold": experimental_collision_hold},
                 condition=IfCondition(obstacle_detection_enabled),
             ),
             _include(
@@ -387,7 +388,8 @@ def generate_launch_description() -> LaunchDescription:
                 "salus_navigation",
                 "navigation_core_sim.launch.py",
                 {"use_sim_time": use_sim_time, "use_keepout": use_keepout,
-                 "nav2_params_file": nav2_params_file},
+                 "nav2_params_file": nav2_params_file,
+                 "experimental_collision_hold": experimental_collision_hold},
                 condition=IfCondition(PythonExpression([
                     "'", launch_navigation, "'.lower() == 'true' and ",
                     obstacle_detection_enabled,
