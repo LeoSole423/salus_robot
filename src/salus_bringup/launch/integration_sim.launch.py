@@ -413,6 +413,7 @@ def generate_launch_description() -> LaunchDescription:
                 "salus_navigation", "route_executor_sim.launch.py", {
                     **common,
                     "route_execution_mode": route_execution_mode,
+                    "experimental_waypoint_occupancy_evidence": experimental_collision_hold,
                     "adaptive_dense_leg_max_m": adaptive_dense_leg_max_m,
                     "adaptive_dense_horizon_m": adaptive_dense_horizon_m,
                     "nav_goal_horizon_m": nav_goal_horizon_m,

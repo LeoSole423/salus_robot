@@ -386,3 +386,25 @@ Con el remolque desplazado −0,35 m, la repetición también llegó a meta.
 La primera orden fue 1.2 m/s tras 4.57 s de pared
 y la separación mínima estimada fue 0.86 m. Se descartó un intento
 previo de ese escenario porque el navegador de Nav2 falló durante el inicio.
+
+### Waypoint ocupado, línea base y detección experimental
+
+`TRUCK_LONG_TRAILER=true TRUCK_BLOCK_GOAL=true ./tools/probe_truck_sim.sh`
+coloca una meta de navegación dentro del remolque de 12 m después de
+iniciar la marcha. Esta línea base usa una meta simple de Nav2 como
+reproducción de la geometría, sin el ejecutor de patrulla.
+
+El ejecutor puede emitir `ROUTE_CHECKPOINT_OCCUPIED` en el perfil
+experimental. Usa el primer checkpoint pendiente de una ruta en bucle,
+y exige mapas globales distintos con ocupación letal en la huella de
+llegada expandida 0,35 m durante al menos un segundo. Una actualización
+libre, un dato vencido o una pose protegida invalida la confirmación.
+El evento es diagnóstico. La omisión por vuelta, el despacho del
+siguiente checkpoint y su visualización en Cockpit quedan pendientes.
+
+En la línea base, la meta (14,50; −0,85) coincidió con el centro del
+remolque. Nav2 agotó la espera del guard con `PLANNER_LOOP` después de
+rechazar un candidato por margen y terminó en estado abortado. La
+huella no llegó a ponerse al lado del remolque. Pasaron 501 pruebas
+funcionales de navegación y evaluación, y compiló el conjunto de
+paquetes salus_navigation, salus_incident y salus_bringup en Humble.

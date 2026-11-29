@@ -13,7 +13,11 @@ from math import atan2, degrees, hypot, isfinite
 import rclpy
 from diagnostic_msgs.msg import DiagnosticStatus, KeyValue
 from geometry_msgs.msg import PoseStamped
+from nav2_msgs.msg import Costmap
 from nav2_msgs.srv import ClearEntireCostmap
+
+from .blocked_waypoint import WaypointOccupancy
+from .path_health import costmap_view_from_message
 from nav_msgs.msg import Odometry, Path
 from rclpy.clock import Clock, ClockType
 from rclpy.node import Node
@@ -121,6 +125,9 @@ class RouteExecutorNode(Node):
         self.declare_parameter("route_progress_pose_max_age_s", 0.5)
         self.declare_parameter("fromll_timeout_s", 2.0)
         self.declare_parameter("blocked_persistence_s", 1.5)
+        self._waypoint_occupancy = WaypointOccupancy()
+        self._waypoint_occupancy_enabled = bool(
+            self.declare_parameter("experimental_waypoint_occupancy_evidence", False).value)
         self.declare_parameter("blocked_retry_wait_s", 5.0)
         self.declare_parameter("blocked_retry_max_attempts", 3)
         self.declare_parameter("blocked_retry_reanchor_tolerance_m", 8.0)
@@ -221,6 +228,9 @@ class RouteExecutorNode(Node):
         self.create_subscription(Odometry, "/odometry/global", self._on_pose, 10)
         self.create_subscription(NavTelemetry, "/nav_command_server/telemetry", self._on_telemetry, 10)
         self.create_subscription(PathHealth, "/path_health", self._on_path_health, 10)
+        if self._waypoint_occupancy_enabled:
+            self.create_subscription(Costmap, "/global_costmap/costmap_raw",
+                                     self._on_waypoint_costmap, 10)
         self._events = self.create_publisher(NavEvent, "/nav_command_server/events", 10)
         route_path_qos = QoSProfile(
             history=HistoryPolicy.KEEP_LAST,
@@ -559,6 +569,39 @@ class RouteExecutorNode(Node):
             self._event(DiagnosticStatus.OK, "ROUTE_LOOP_STARTED", "standalone loop route activated",
                         mission_id=mission.mission_id, phase="PATROL")
         self._dispatch()
+
+    def _pending_waypoint_for_occupancy(self):
+        route = self._mission.prepared
+        if route is None or not route.loop or self._chunk is None:
+            return None
+        for offset, index, iteration in self._chunk.checkpoint_occurrences:
+            key = (self._mission.mission_id, iteration, index)
+            if key not in self._reached_occurrences:
+                return key, self._chunk.waypoints[offset]
+        return None
+
+    def _on_waypoint_costmap(self, message):
+        if message.header.frame_id != "map":
+            return
+        with self._lock:
+            pending = self._pending_waypoint_for_occupancy()
+            if pending is not None:
+                key, point = pending
+                now = self._steady_now()
+                already_confirmed = self._waypoint_occupancy.confirmed(key, now=now)
+                grid = costmap_view_from_message(message)
+                source_age = self.get_clock().now().nanoseconds / 1e9 - grid.stamp_s
+                if not 0 <= source_age < 1.0:
+                    self._waypoint_occupancy = WaypointOccupancy()
+                    return
+                self._waypoint_occupancy.observe(key, point, grid, received_at=now)
+                if not already_confirmed and self._waypoint_occupancy.confirmed(key, now=now):
+                    self._event(
+                        DiagnosticStatus.WARN, "ROUTE_CHECKPOINT_OCCUPIED",
+                        "lethal occupancy intersects the pending checkpoint footprint",
+                        mission_id=key[0], loop_iteration=key[1], input_index=key[2],
+                        reason_code="WAYPOINT_OCCUPIED",
+                    )
 
     def _on_path_health(self, message: PathHealth) -> None:
         self._path_health = message

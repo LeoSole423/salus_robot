@@ -109,8 +109,9 @@ def run(node, offset, *, long_trailer=False, restart_beside=False):
     if long_trailer:
         # Force a return to the road axis independent of initial yaw estimate.
         map_origin = node.odom[-1].pose.pose.position
-        goal.pose.position.x = map_origin.x + 30.
-        goal.pose.position.y = map_origin.y
+        blocked_goal = os.environ.get("TRUCK_BLOCK_GOAL") == "true"
+        goal.pose.position.x = map_origin.x + (14.5 if blocked_goal else 30.)
+        goal.pose.position.y = map_origin.y + (offset if blocked_goal else 0.)
         goal.pose.orientation.z = 0.
         goal.pose.orientation.w = 1.
     node.rviz_goal.publish(goal)

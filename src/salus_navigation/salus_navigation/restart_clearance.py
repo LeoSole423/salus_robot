@@ -22,7 +22,7 @@ class RestartEnvelope:
         return self.speed_mps * self.reaction_s + self.speed_mps**2 / (2 * self.deceleration_mps2)
 
 
-def _rectangle_is_free(grid, x, y, yaw, separation):
+def footprint_cells(grid, x, y, yaw, separation):
     # The footprint extends farther forward of base_footprint than backward.
     cos_yaw, sin_yaw = math.cos(yaw), math.sin(yaw)
     center_x = x + .465 * cos_yaw
@@ -35,20 +35,24 @@ def _rectangle_is_free(grid, x, y, yaw, separation):
     bottom = math.floor((center_y - reach_y - grid.origin_y) / grid.resolution)
     top = math.floor((center_y + reach_y - grid.origin_y) / grid.resolution)
     if not (0 <= left <= right < grid.width and 0 <= bottom <= top < grid.height):
-        return False
+        return None
 
     # Test the footprint axes against occupied grid squares in the bounding box.
     cell_projection = grid.resolution * (abs(cos_yaw) + abs(sin_yaw)) / 2
+    cells = []
     for row in range(bottom, top + 1):
         dy = grid.origin_y + (row + .5) * grid.resolution - center_y
         for col in range(left, right + 1):
-            if grid.data[row * grid.width + col] < 253:
-                continue
             dx = grid.origin_x + (col + .5) * grid.resolution - center_x
             if (abs(dx * cos_yaw + dy * sin_yaw) <= half_length + cell_projection
                     and abs(-dx * sin_yaw + dy * cos_yaw) <= half_width + cell_projection):
-                return False
-    return True
+                cells.append(grid.data[row * grid.width + col])
+    return cells
+
+
+def _rectangle_is_free(grid, x, y, yaw, separation):
+    cells = footprint_cells(grid, x, y, yaw, separation)
+    return cells is not None and all(cost < 253 for cost in cells)
 
 
 def restart_arc_is_clear(

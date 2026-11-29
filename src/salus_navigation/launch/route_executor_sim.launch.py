@@ -15,6 +15,7 @@ def generate_launch_description():
         "route_progress_pose_max_age_s")
     return LaunchDescription([
         DeclareLaunchArgument("use_sim_time", default_value="true"),
+        DeclareLaunchArgument("experimental_waypoint_occupancy_evidence", default_value="false"),
         DeclareLaunchArgument(
             "route_execution_mode",
             default_value="adaptive_dense",
@@ -33,6 +34,8 @@ def generate_launch_description():
             parameters=[{
                 "use_sim_time": ParameterValue(use_sim_time, value_type=bool),
                 "route_execution_mode": route_execution_mode,
+                "experimental_waypoint_occupancy_evidence": ParameterValue(
+                    LaunchConfiguration("experimental_waypoint_occupancy_evidence"), value_type=bool),
                 "adaptive_dense_leg_max_m": ParameterValue(
                     adaptive_dense_leg_max_m, value_type=float),
                 "adaptive_dense_horizon_m": ParameterValue(
