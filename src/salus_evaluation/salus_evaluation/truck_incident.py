@@ -164,13 +164,28 @@ def run():
     return rows
 
 
+def sensitivity_trials():
+    """Repeat matched cases across plausible model decelerations and stale inputs."""
+    return [
+        {"variant": name, "deceleration_mps2": decel,
+         **trial(scene, profile, seed, stale=stale, decel=decel)}
+        for (name, profile), (scene, stale), seed, decel in itertools.product(
+            PROFILES.items(),
+            [(scene, False) for scene in SCENES] + [("bypass", True)],
+            SEEDS,
+            (.8, 1.1, 1.5),
+        )
+    ]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     calibration = {str(v): {str(a): stopping_distance(v, a) for a in (.8, 1.1, 1.5)}
                    for v in (.8, 1.2, 1.6)}
-    result = {"time_step_s": DT, "braking_sensitivity_m": calibration, "trials": run()}
+    result = {"time_step_s": DT, "braking_sensitivity_m": calibration, "trials": run(),
+              "sensitivity_trials": sensitivity_trials()}
     args.output.write_text(json.dumps(result, indent=2) + "\n")
 
 

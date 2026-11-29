@@ -1,6 +1,8 @@
 import pytest
 
-from salus_evaluation.truck_incident import PROFILES, SEEDS, stopping_distance, trial
+from salus_evaluation.truck_incident import (
+    PROFILES, SEEDS, sensitivity_trials, stopping_distance, trial,
+)
 
 
 @pytest.mark.parametrize("seed", SEEDS)
@@ -31,3 +33,17 @@ def test_open_route_and_braking_calibration():
     assert len(times) == 1
     assert stopping_distance(.8, 1.1) < stopping_distance(1.2, 1.1)
     assert stopping_distance(1.2, 1.1) < stopping_distance(1.6, 1.1)
+
+
+def test_sensitivity_matrix_keeps_latched_profiles_safe_across_braking_rates():
+    rows = sensitivity_trials()
+    assert len(rows) == 180
+    for row in rows:
+        if row["variant"] not in ("stop", "combined"):
+            continue
+        assert row["pre_validation_advance_commands"] == 0
+        assert not row["contact"]
+        if row["stale"] or row["scene"] == "blocked":
+            assert row["intervention"] and not row["auto_resumed"]
+        elif row["scene"] == "bypass":
+            assert row["completed"] and row["auto_resumed"]

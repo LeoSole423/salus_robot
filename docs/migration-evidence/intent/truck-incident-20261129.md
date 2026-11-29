@@ -147,3 +147,53 @@ que verifica una meta en calle libre, giro, cancelación y toma manual.
 Ambos smokes usan la política operativa del overlay con umbral de 1,0 s.
 La matriz de cuatro perfiles con un camión detectado por LiDAR y la
 variante de avance condicionado conectada al árbitro siguen pendientes.
+
+### Sensibilidad de la política de avance
+
+El runner offline agrega 180 casos pareados. Son cuatro políticas de
+avance, cinco condiciones (camión, paso viable, bloqueo, calle libre y
+paso viable con percepción vencida), tres semillas y tres desaceleraciones
+activas (0,8, 1,1 y 1,5 m/s²). El comando offline anterior incluye estos
+resultados en `sensitivity_trials`.
+
+| Política | Mediana de parada ante camión | Peor margen ante camión | Desvíos frescos completados | Órdenes positivas tras el bloqueo |
+|---|---:|---:|---:|---:|
+| Base | 4,41 m | 0,01 m | 0/9 | 228 |
+| Parada enclavada | 1,40 m | 2,62 m | 9/9 | 0 |
+| Margen y velocidad | 2,31 m | 2,16 m | 0/9 | 264 |
+| Parada enclavada + margen y velocidad | 0,60 m | 3,69 m | 9/9 | 0 |
+
+Ningún perfil reanudó con percepción vencida en el modelo. Las cifras
+suman las órdenes positivas de todos los contextos después del disparo.
+El modelo favorece combinar limitación anticipada con parada enclavada y
+reanudación validada. Priorizar el enclavamiento si se implementan los
+cambios por separado. Mantener por ahora la confirmación de 1,0 s: reducirla
+podría ayudar si las publicaciones efectivas son más juntas, pero no
+bloquea el pulso posterior a la alerta. Las distancias son resultados
+del modelo con geometría aproximada y frenado supuesto.
+
+### Camión físico en Gazebo
+
+El probe `tools/probe_truck_sim.sh` arranca la integración simulada en un
+dominio local y agrega una caja estática de 4 × 2,5 × 2 m a (10,5; −0,85)
+después de observar el primer plan y avance. La caja entra por el LiDAR
+simulado. Para repetir el par en un workspace con overlay Humble
+compilado por symlink, ejecutar con `TRUCK_CONFIRMATION_S=1.0` y
+`TRUCK_CONFIRMATION_S=0.5`. Usar `SALUS_SIM_WORKSPACE` si el overlay
+está en otro checkout.
+
+| Confirmación | Resultado de Nav2 | Planes | Motivos de replan observados | Intervalo de costmap raw, mínimo / mediana |
+|---|---|---:|---|---:|
+| 1,0 s | Meta alcanzada | 3 | `clearance_degraded` | 1,023 / 1,077 s |
+| 0,5 s | Meta alcanzada | 3 | `clearance_degraded` | 1,002 / 1,131 s |
+
+En el par aislado, ambos rodearon el camión. Hubo observaciones lejanas
+sin confirmación persistente y cuatro avisos de margen degradado en
+cada ensayo. Una ejecución de preparación con partición Ignition
+compartida se descartó por saltos de reloj. El probe separa ahora las
+particiones de Gazebo e Ignition. Este par de ensayos no reproduce la
+pérdida de margen y el pulso posterior a la alerta del incidente real.
+Queda pendiente implementar y ensayar el avance condicionado dentro del
+árbitro simulado y ejecutar la matriz integrada completa, incluidos
+giros, percepción vencida y p99 de comandos. La comparación de las
+políticas de frenado corresponde al modelo reducido.
