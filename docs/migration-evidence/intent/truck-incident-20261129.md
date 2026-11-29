@@ -475,5 +475,26 @@ ni liberación ni omisión. Un obstáculo fuera de alcance puede quedar
 sin marcar en el mapa global, por lo que un mapa reciente por sí solo
 no acredita que se haya observado un destino lejano. La repetición
 viable con la comprobación de destino habilitada completó el rodeo con
-0,98 m de margen mínimo estimado. Queda pendiente la validación
-integrada de una segunda vuelta después de retirar el remolque.
+0,98 m de margen mínimo estimado. La validación de la vuelta siguiente se registra abajo.
+
+### Regresión de la vuelta siguiente
+
+```bash
+EXPERIMENTAL_COLLISION_HOLD=true TRUCK_PATROL_BYPASS=true TRUCK_VERIFY_NEXT_LAP=true \
+  ./tools/probe_truck_sim.sh
+```
+
+El probe retira el remolque físico después de acreditar el sucesor de
+la primera vuelta. Espera que la misma misión alcance el punto omitido
+en la siguiente vuelta y comprueba que haya una sola omisión. El
+margen se calcula con las poses de la primera vuelta, antes de retirar
+el obstáculo.
+
+Con la semilla 29 y el modo adaptive_dense, la misma misión registró
+una omisión del punto de prueba 1 en loop_iteration=0 y acreditó ese
+mismo punto en loop_iteration=1 tras retirar el remolque. El
+primer rodeo mantuvo 0,95 m de margen mínimo muestreado. Los
+primeros ensayos con metas individuales se detuvieron en los giros
+del retorno. Un intento con adaptive_dense agotó el inicio de Nav2.
+La ejecución exitosa usó el retorno redondeado y
+`FASTDDS_BUILTIN_TRANSPORTS=UDPv4`.

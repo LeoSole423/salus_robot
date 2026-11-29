@@ -20,6 +20,7 @@ docker compose run --rm "${overlay[@]}" \
   -v "${experiment_dir}/../src/salus_navigation/launch/route_executor_sim.launch.py:/ros2_ws/build/salus_navigation/launch/route_executor_sim.launch.py:ro" \
   -e TRUCK_SENSOR_SEED="${TRUCK_SENSOR_SEED:-29}" \
   -e TRUCK_BLOCK_SUCCESSOR="${TRUCK_BLOCK_SUCCESSOR:-false}" \
+  -e TRUCK_VERIFY_NEXT_LAP="${TRUCK_VERIFY_NEXT_LAP:-false}" \
   -e TRUCK_PATROL_BYPASS="${TRUCK_PATROL_BYPASS:-false}" \
   -e TRUCK_BLOCK_GOAL="${TRUCK_BLOCK_GOAL:-false}" \
   -e TRUCK_LONG_TRAILER="${TRUCK_LONG_TRAILER:-false}" \
@@ -54,7 +55,11 @@ smoke_note "truck_confirmation_s=$TRUCK_CONFIRMATION_S"
 export PYTHONPATH="/experiment_navigation:${PYTHONPATH}"
 route_args=""
 if [[ "$TRUCK_PATROL_BYPASS" == true ]]; then
-  route_args="launch_routes:=true route_execution_mode:=single_checkpoint sim_sensor_seed:=$TRUCK_SENSOR_SEED"
+  route_mode=single_checkpoint
+  if [[ "$TRUCK_VERIFY_NEXT_LAP" == true ]]; then
+    route_mode=adaptive_dense
+  fi
+  route_args="launch_routes:=true route_execution_mode:=$route_mode sim_sensor_seed:=$TRUCK_SENSOR_SEED"
 fi
 smoke_start_launch truck "ros2 launch salus_bringup integration_sim.launch.py world:=/ros2_ws/src/salus_simulation/worlds/free.world nav2_params_file:=$params_file experimental_collision_hold:=$EXPERIMENTAL_COLLISION_HOLD orientation_source:=$TRUCK_ORIENTATION_SOURCE $route_args"
 if [[ "$TRUCK_PATROL_BYPASS" == true ]]; then
