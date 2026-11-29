@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 import time
 
+from diagnostic_msgs.msg import DiagnosticArray
 from geometry_msgs.msg import Twist
 from nav2_msgs.msg import Costmap
 from salus_interfaces.msg import ControllerPathEvent, NavEvent
@@ -72,6 +73,8 @@ def run(node, offset):
 def verify_collision_hold(node, *, physical_obstacle=False):
     """Exercise the collision hold and retry pulse with a live simulated goal."""
     events = []
+    diagnostics = []
+    node.create_subscription(DiagnosticArray, "/diagnostics", diagnostics.append, 10)
     node.create_subscription(NavEvent, "/nav_command_server/events", events.append, 10)
     controller_events = []
     topic = "/controller_server/path_events"
@@ -103,6 +106,14 @@ def verify_collision_hold(node, *, physical_obstacle=False):
              5, "no collision latch event")
     evidence = next(
         (e for e in controller_events if e.kind == ControllerPathEvent.COLLISION_PREDICTED), plan)
+    restart_evidence = [
+        {value.key: value.value for value in status.values}
+        for sample in diagnostics for status in sample.status
+        if status.name == "path_health/evaluation"
+        and any(value.key == "restart_local_arc_clear" for value in status.values)
+    ]
+    if not restart_evidence:
+        raise RuntimeError("no restart-arc diagnostic for the planned route")
     first = len(node.final)
     pulse = Twist()
     pulse.linear.x = 1.2
@@ -116,6 +127,7 @@ def verify_collision_hold(node, *, physical_obstacle=False):
         raise RuntimeError("retry pulse escaped the collision hold")
     return {"commands_after_latch": len(samples), "positive_commands": 0, "brake_pct": 100,
             "physical_obstacle": physical_obstacle,
+            "restart_evidence": restart_evidence[-1],
             "controller_plan_sequence": evidence.plan_sequence,
             "controller_plan_poses": evidence.pose_count}
 

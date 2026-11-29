@@ -20,6 +20,7 @@ from salus_interfaces.msg import PathHealth, ProjectedKeepoutState
 from salus_interfaces.srv import EvaluatePathHealth
 from tf2_ros import Buffer, TransformException, TransformListener
 
+from .restart_clearance import candidate_start_curvature, restart_arc_is_clear
 from .maneuver_guard import ManeuverConfig, ManeuverWait, inspect_maneuver, guard_reason, forward_suffix
 
 
@@ -301,6 +302,12 @@ class PathHealthNode(Node):
                           clock=Clock(clock_type=ClockType.STEADY_TIME))
         self._costmap = None
         self._last_evidence = {}
+        self._restart_evidence_enabled = bool(
+            self.declare_parameter("experimental_restart_evidence", False).value)
+        self._restart_local_grid = None
+        if self._restart_evidence_enabled:
+            self.create_subscription(Costmap, "/local_costmap/costmap_raw",
+                                     self._on_restart_local_costmap, 10)
         self._evidence_pub = self.create_publisher(DiagnosticArray, "/diagnostics", 10)
         self._keepout_revision = None
         self._policy = PathHealthPolicy(
@@ -328,6 +335,31 @@ class PathHealthNode(Node):
         self._costmap = costmap_view_from_message(message)
         self._costmap_received_ns = time.time_ns()
 
+    def _on_restart_local_costmap(self, message):
+        self._restart_local_grid = (message.header.frame_id, costmap_view_from_message(message))
+
+    def _local_restart_arc_is_clear(self, now_s, curvature):
+        if self._restart_local_grid is None or curvature is None:
+            return False
+        frame, grid = self._restart_local_grid
+        if not frame:
+            return False
+        try:
+            transform = self._tf_buffer.lookup_transform_core(
+                frame, str(self.get_parameter("base_frame").value), rclpy.time.Time())
+        except TransformException:
+            return False
+        stamp = transform.header.stamp
+        age = now_s - stamp.sec - stamp.nanosec * 1e-9
+        if not 0 <= age <= float(self.get_parameter("tf_timeout_s").value):
+            return False
+        position = transform.transform.translation
+        q = transform.transform.rotation
+        yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y**2 + q.z**2))
+        return restart_arc_is_clear(
+            grid, x=position.x, y=position.y, yaw=yaw, curvature=curvature, now_s=now_s,
+        )
+
     def _on_keepouts(self, message):
         self._keepout_revision = int(message.revision)
 
@@ -341,7 +373,7 @@ class PathHealthNode(Node):
             message.wait_remaining_s = decision.remaining_s
             self._pub.publish(message)
 
-    def _publish_evaluation_evidence(self, request, message):
+    def _publish_evaluation_evidence(self, request, message, evaluated_pose):
         tick = time.monotonic()
         previous = self._last_evidence.get(request.context)
         stamp = request.path.header.stamp
@@ -367,6 +399,18 @@ class PathHealthNode(Node):
             "raw_costmap_received_unix_ns": getattr(self, "_costmap_received_ns", ""),
             "raw_costmap_age_s": message.costmap_age_s,
         }
+        if (self._restart_evidence_enabled and evaluated_pose is not None
+                and request.context == EvaluatePathHealth.Request.CANDIDATE
+                and message.state == PathHealth.KEEP_PATH and self._costmap is not None):
+            x, y, yaw = evaluated_pose
+            curvature = candidate_start_curvature(request.path, x, y, yaw)
+            now_s = message.stamp.sec + message.stamp.nanosec * 1e-9
+            details["restart_candidate_curvature"] = curvature
+            details["restart_global_arc_clear"] = curvature is not None and restart_arc_is_clear(
+                self._costmap, x=x, y=y, yaw=yaw, curvature=curvature,
+                now_s=now_s,
+            )
+            details["restart_local_arc_clear"] = self._local_restart_arc_is_clear(now_s, curvature)
         status = DiagnosticStatus(
             name="path_health/evaluation",
             level=DiagnosticStatus.OK if message.state == PathHealth.KEEP_PATH else DiagnosticStatus.WARN,
@@ -392,6 +436,7 @@ class PathHealthNode(Node):
             response.health = message
             return response
         maneuver = None
+        evaluated_pose = None
         key = None
         now_s = self.get_clock().now().nanoseconds * 1.0e-9
         path_frame = request.path.header.frame_id
@@ -422,6 +467,7 @@ class PathHealthNode(Node):
                 rotation = transform.transform.rotation
                 yaw = math.atan2(2 * (rotation.w * rotation.z + rotation.x * rotation.y),
                                  1 - 2 * (rotation.y ** 2 + rotation.z ** 2))
+                evaluated_pose = (point.x, point.y, yaw)
                 points = tuple((pose.pose.position.x, pose.pose.position.y)
                                for pose in request.path.poses)
                 key = (path_frame, points)  # sparse signatures miss inserted loops
@@ -475,7 +521,7 @@ class PathHealthNode(Node):
         message.costmap_age_s, message.max_cost, message.checked_samples, message.cross_track_error_m = result.costmap_age_s, result.max_cost, result.checked_samples, result.cross_track_error_m
         message.wait_remaining_s = decision.remaining_s
         self._pub.publish(message)
-        self._publish_evaluation_evidence(request, message)
+        self._publish_evaluation_evidence(request, message, evaluated_pose)
         response.health = PathHealth()
         response.health.stamp = message.stamp
         response.health.wait_remaining_s = decision.remaining_s

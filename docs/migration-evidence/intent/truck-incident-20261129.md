@@ -275,3 +275,21 @@ espontánea de RPP. Después inyecta los pulsos de 1,2 m/s para comprobar el
 orden repetida. El rodeo lateral completo y la reanudación validada a
 1,2 m/s quedan pendientes. El parámetro permanece apagado de forma
 predeterminada.
+
+### Comprobación de margen de arranque en modo diagnóstico
+
+El perfil experimental estima el primer arco de un candidato válido
+desde la pose actual y lo coteja con los mapas local y global raw. La caja
+negra registra `restart_candidate_curvature`, `restart_global_arc_clear`
+y `restart_local_arc_clear`
+dentro de `path_health/evaluation`. El chequeo usa una orden de 1,2 m/s,
+0,25 s de reacción, 0,8 m/s² de desaceleración y 0,35 m de margen sobre
+la huella acolchada. A esa velocidad se necesitan 1,20 m de recorrido
+para reaccionar y detenerse. El mapa debe tener hasta 1 s de antigüedad.
+Celdas inscritas, letales, desconocidas o fuera de los límites impiden
+dar el resultado favorable.
+
+La estimación toma el primer punto del candidato a partir de 2,3 m y
+aún no usa la curvatura efectiva de RPP. Los
+diagnósticos se publican en el perfil experimental y no autorizan
+movimiento. El enclavamiento sigue vigente hasta reiniciar el ensayo.

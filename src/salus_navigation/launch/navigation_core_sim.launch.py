@@ -71,6 +71,8 @@ def generate_launch_description() -> LaunchDescription:
             "costmap_timeout_s": 5.0,
             "maneuver_wait_s": ParameterValue(LaunchConfiguration("maneuver_wait_s"), value_type=float),
             "max_distance_m": 18.0,
+            "experimental_restart_evidence": ParameterValue(
+                experimental_collision_hold, value_type=bool),
         }],
     ))
     actions.append(Node(

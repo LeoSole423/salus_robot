@@ -13,6 +13,7 @@ from test_maneuver_guard import arc
 def node_fixture(monkeypatch):
     node = object.__new__(PathHealthNode)
     node._last_evidence = {}
+    node._restart_evidence_enabled = False
     node._evidence_pub = NS(publish=lambda _message: None)
     node._policy = PathHealthPolicy()
     node._maneuver_config = ManeuverConfig(wait_s=5)
@@ -88,3 +89,17 @@ def test_active_path_becoming_inadmissible_stops_without_waiting_for_a_replan(mo
     result = evaluate(node, arc(180))
     assert result.state == PathHealth.STOP_AND_WAIT
     assert published[-1].reason == 'maneuver:WAITING_REPLAN:PLANNER_U_TURN'
+
+
+def test_restart_evidence_reports_candidate_clearance_without_changing_admission(monkeypatch):
+    node, _, _ = node_fixture(monkeypatch)
+    evidence = []
+    node._restart_evidence_enabled = True
+    node._restart_local_grid = ("odom", node._costmap)
+    node._evidence_pub = NS(publish=evidence.append)
+    result = evaluate(node, ((0., 0.), (15., 0.)), EvaluatePathHealth.Request.CANDIDATE)
+    assert result.state == PathHealth.KEEP_PATH
+    values = {item.key: item.value for item in evidence[-1].status[0].values}
+    assert values["restart_candidate_curvature"] == "0.0"
+    assert values["restart_global_arc_clear"] == "True"
+    assert values["restart_local_arc_clear"] == "True"
