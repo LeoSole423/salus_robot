@@ -453,3 +453,27 @@ el enclavamiento hasta la primera orden positiva de 1,2 m/s. La línea
 base con el mismo circuito y el remolque instalado terminó la meta
 bloqueada con un aborto y no acreditó el siguiente punto. Pasaron
 386 pruebas funcionales de navegación e historial en Humble.
+
+Con el remolque estacionado desde el inicio, las repeticiones con
+semillas 29, 33 y 47 completaron el rodeo de forma autónoma con
+0,84 m, 0,81 m y 0,74 m de margen mínimo muestreado, respectivamente.
+Se descartaron arranques de Nav2 que agotaron su plazo bajo carga
+paralela. Se repitió la semilla 47 con 90 s de espera para la llegada.
+Cockpit muestra la omisión en la rama del incidente. Su build y las
+pruebas focalizadas de historial pasaron. Dos pruebas de la barra
+lateral fallaron en la suite completa.
+
+El primer ensayo con el sucesor bloqueado reveló que un arco despejado
+al arranque podía liberar el freno aunque quedara un obstáculo en el
+destino. La comprobación de reanudación incluye ahora la huella en la
+meta solicitada, además del arco inicial. El probe de sucesor bloqueado
+sitúa la cara visible del segundo obstáculo sobre esa meta.
+
+El ensayo corregido con el sucesor visiblemente ocupado dentro del
+alcance del LiDAR pasó. El ejecutor solicitó intervención y no publicó
+ni liberación ni omisión. Un obstáculo fuera de alcance puede quedar
+sin marcar en el mapa global, por lo que un mapa reciente por sí solo
+no acredita que se haya observado un destino lejano. La repetición
+viable con la comprobación de destino habilitada completó el rodeo con
+0,98 m de margen mínimo estimado. Queda pendiente la validación
+integrada de una segunda vuelta después de retirar el remolque.

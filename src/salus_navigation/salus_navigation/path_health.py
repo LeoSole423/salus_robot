@@ -20,7 +20,7 @@ from salus_interfaces.msg import ControllerPathEvent, PathHealth, ProjectedKeepo
 from salus_interfaces.srv import EvaluatePathHealth, ValidateCollisionRestart
 from tf2_ros import Buffer, TransformException, TransformListener
 
-from .restart_clearance import candidate_start_curvature, restart_arc_is_clear
+from .restart_clearance import candidate_start_curvature, footprint_cells, restart_arc_is_clear
 from .maneuver_guard import ManeuverConfig, ManeuverWait, inspect_maneuver, guard_reason, forward_suffix
 
 
@@ -407,8 +407,15 @@ class PathHealthNode(Node):
             path, robot_x=point.x, robot_y=point.y, costmap=grid,
             now_s=now_s, track_active_state=False,
         )
+        endpoint = path.poses[-1].pose
+        last = endpoint.orientation
+        target_yaw = math.atan2(2 * (last.w * last.z + last.x * last.y),
+                                1 - 2 * (last.y**2 + last.z**2))
+        target = goals[-1] if goals else (endpoint.position.x, endpoint.position.y)
+        target_cells = footprint_cells(grid, *target, target_yaw, .35)
         response.clear = (
-            not maneuver.reason and health.state == PathHealth.KEEP_PATH
+            target_cells is not None and all(cost < 253 for cost in target_cells)
+            and not maneuver.reason and health.state == PathHealth.KEEP_PATH
             and restart_arc_is_clear(
                 grid, x=point.x, y=point.y, yaw=yaw, curvature=request.curvature, now_s=now_s)
             and self._local_restart_arc_is_clear(now_s, request.curvature)

@@ -23,8 +23,8 @@ from smoke_navigation_core_sim import (
 from smoke_runtime import SmokeRuntime
 
 
-def spawn_truck(x, y, length=4.0):
-    sdf = ('<sdf version="1.6"><model name="truck_proxy"><static>true</static>'
+def spawn_truck(x, y, length=4.0, name="truck_proxy"):
+    sdf = (f'<sdf version="1.6"><model name="{name}"><static>true</static>'
            '<link name="body"><collision name="collision"><geometry><box>'
            f'<size>{length} 2.5 2</size></box></geometry></collision><visual name="visual">'
            f'<geometry><box><size>{length} 2.5 2</size></box></geometry></visual></link>'

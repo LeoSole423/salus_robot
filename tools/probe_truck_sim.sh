@@ -19,6 +19,7 @@ docker compose run --rm "${overlay[@]}" \
   -e TRUCK_RESTART_BESIDE="${TRUCK_RESTART_BESIDE:-false}" \
   -v "${experiment_dir}/../src/salus_navigation/launch/route_executor_sim.launch.py:/ros2_ws/build/salus_navigation/launch/route_executor_sim.launch.py:ro" \
   -e TRUCK_SENSOR_SEED="${TRUCK_SENSOR_SEED:-29}" \
+  -e TRUCK_BLOCK_SUCCESSOR="${TRUCK_BLOCK_SUCCESSOR:-false}" \
   -e TRUCK_PATROL_BYPASS="${TRUCK_PATROL_BYPASS:-false}" \
   -e TRUCK_BLOCK_GOAL="${TRUCK_BLOCK_GOAL:-false}" \
   -e TRUCK_LONG_TRAILER="${TRUCK_LONG_TRAILER:-false}" \

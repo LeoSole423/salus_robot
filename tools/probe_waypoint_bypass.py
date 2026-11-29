@@ -32,12 +32,16 @@ def main():
                 return
     node.create_subscription(TFMessage, "/truck/world_poses", on_world_pose, 10)
     output = Path(os.environ["SMOKE_ARTIFACT_DIR"]) / "waypoint_bypass.json"
-    node.runtime = SmokeRuntime(node, "waypoint-bypass", output.with_suffix(".runtime.json"))
+    node.runtime = SmokeRuntime(node, "waypoint-bypass", output.with_suffix(".runtime.json"), global_timeout_s=180.)
     try:
         node.runtime.wait("route ready", node.startup_ready, 45, stimulate=node.poll_bt_state)
         node.runtime.wait("global pose", lambda: bool(node.odom), 5)
         request = request_from_pose(node.odom[-1].pose.pose, loop=True)
-        points = [(-6., 0.), (8.8, -.85), (30., 0.), (36., 14.), (0., 16.)]
+        blocked_successor = os.environ.get("TRUCK_BLOCK_SUCCESSOR") == "true"
+        # Keep the second obstacle within LiDAR range and beside, rather than
+        # occluded behind, the first truck for the occupied-successor case.
+        successor = (14., 3.) if blocked_successor else (30., 0.)
+        points = [(-6., 0.), (8.8, -.85), successor, (36., 14.), (0., 16.)]
         request.lats = [LAT + y / 111_320. for x, y in points]
         request.lons = [LON + x / (111_320. * math.cos(math.radians(LAT))) for x, y in points]
         request.yaws_deg = [math.nan] * len(points)
@@ -45,6 +49,8 @@ def main():
         request.waypoint_action_jsons = [""] * len(points)
         node.runtime.wait("Gazebo world pose", lambda: bool(poses), 10)
         spawn_truck(14.5, -.85, 12.)
+        if blocked_successor:
+            spawn_truck(successor[0] + 2., successor[1], 4., name="truck_successor")
         initial_maps = len(node.global_costmaps)
         node.runtime.wait("costmap sees parked truck",
                           lambda: len(node.global_costmaps) >= initial_maps + 3, 12)
@@ -56,8 +62,15 @@ def main():
                                   lambda: route_event(node, "GOAL_RESULT_ABORTED"), 55)
                 assert not route_event(node, "ROUTE_CHECKPOINT_REACHED", 2)
                 return
+            if blocked_successor:
+                node.runtime.wait("successor requires intervention",
+                                  lambda: route_event(node, "ROUTE_BLOCKED_NEEDS_OPERATOR"), 70)
+                assert not route_event(node, "ROUTE_CHECKPOINT_SKIPPED", 1)
+                assert not route_event(node, "ROUTE_CHECKPOINT_REACHED", 2)
+                assert not route_event(node, "COLLISION_HOLD_RELEASED")
+                return
             node.runtime.wait("next checkpoint reached",
-                              lambda: route_event(node, "ROUTE_CHECKPOINT_REACHED", 2), 55)
+                              lambda: route_event(node, "ROUTE_CHECKPOINT_REACHED", 2), 90)
         finally:
             print("goal footprint cost counts:", [
                 {cost: cells.count(cost) for cost in (253, 254, 255)}

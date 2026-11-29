@@ -125,3 +125,20 @@ def test_restart_validation_requires_new_candidate_and_both_post_collision_maps(
     validation.blocked_at.sec = 9
     node._restart_local_grid = ("odom", CostmapView(10., 20, 20, -100., -100., 9., (0,) * 400))
     assert not node._on_validate_collision_restart(validation, ValidateCollisionRestart.Response()).clear
+
+
+def test_restart_validation_rejects_occupied_destination_beyond_initial_arc(monkeypatch):
+    from salus_interfaces.srv import ValidateCollisionRestart
+
+    node, _, _ = node_fixture(monkeypatch)
+    node._restart_evidence_enabled = True
+    node._restart_local_grid = ("odom", node._costmap)
+    path = make_path(((0., 0.), (30., 0.)))
+    path.header.stamp.sec = 10
+    node._restart_candidate = (path, ((30., 0.),))
+    data = [0] * 400
+    data[10 * 20 + 13] = 254
+    node._costmap = CostmapView(10., 20, 20, -100., -100., 10., data)
+    request = ValidateCollisionRestart.Request(path_header=path.header, pose_count=2)
+    request.blocked_at.sec = 9
+    assert not node._on_validate_collision_restart(request, ValidateCollisionRestart.Response()).clear
