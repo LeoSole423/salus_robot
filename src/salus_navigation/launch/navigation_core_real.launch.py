@@ -32,7 +32,7 @@ def generate_launch_description() -> LaunchDescription:
     actions = [
         DeclareLaunchArgument("maneuver_wait_s", default_value="15.0"),
         DeclareLaunchArgument("use_keepout", default_value="true"),
-        DeclareLaunchArgument("experimental_collision_hold", default_value="false"),
+        DeclareLaunchArgument("experimental_collision_hold", default_value="true"),
     ]
     def launch_nav2_nodes(context):
         enabled = collision_hold.perform(context).lower() == "true"
