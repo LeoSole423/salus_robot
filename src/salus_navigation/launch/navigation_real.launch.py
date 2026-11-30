@@ -5,12 +5,14 @@ from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 from ament_index_python.packages import get_package_share_directory
 
 
 def generate_launch_description() -> LaunchDescription:
     package_share = get_package_share_directory("salus_navigation")
     use_keepout = LaunchConfiguration("use_keepout")
+    collision_hold = LaunchConfiguration("experimental_collision_hold")
     zones_runtime_dir = LaunchConfiguration("zones_runtime_dir")
     patrol_runtime_dir = LaunchConfiguration("patrol_runtime_dir")
     patrol_battery_guard_topic = LaunchConfiguration("patrol_battery_guard_topic")
@@ -40,6 +42,7 @@ def generate_launch_description() -> LaunchDescription:
     ])
     return LaunchDescription([
         DeclareLaunchArgument("use_keepout", default_value="true"),
+        DeclareLaunchArgument("experimental_collision_hold", default_value="false"),
         DeclareLaunchArgument("zones_runtime_dir", default_value="runtime/zones"),
         DeclareLaunchArgument("patrol_runtime_dir", default_value="runtime/patrol"),
         DeclareLaunchArgument(
@@ -66,7 +69,10 @@ def generate_launch_description() -> LaunchDescription:
         IncludeLaunchDescription(PythonLaunchDescriptionSource(collision_launch)),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(core_launch),
-            launch_arguments={"use_keepout": use_keepout}.items(),
+            launch_arguments={
+                "use_keepout": use_keepout,
+                "experimental_collision_hold": collision_hold,
+            }.items(),
         ),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(route_launch),
@@ -103,6 +109,8 @@ def generate_launch_description() -> LaunchDescription:
                 "safety_scan_topic": "/scan_clean",
                 "gps_topic": "/salus/gps/fix",
                 "obstacle_detection_required": True,
+                "experimental_collision_hold": ParameterValue(collision_hold, value_type=bool),
+                "experimental_collision_restart": False,
                 "fromll_service": "/fromLL",
             }],
         ),

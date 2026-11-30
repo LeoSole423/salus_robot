@@ -69,6 +69,7 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument("battery_baud", default_value="115200"),
         DeclareLaunchArgument("battery_address", default_value="2"),
         DeclareLaunchArgument("use_keepout", default_value="true"),
+        DeclareLaunchArgument("experimental_collision_hold", default_value="false"),
         DeclareLaunchArgument("zones_runtime_dir", default_value="runtime/zones"),
         DeclareLaunchArgument("patrol_runtime_dir", default_value="runtime/patrol"),
         DeclareLaunchArgument(
@@ -139,6 +140,7 @@ def generate_launch_description() -> LaunchDescription:
             "salus_navigation",
             "navigation_real.launch.py",
             {
+                "experimental_collision_hold": LaunchConfiguration("experimental_collision_hold"),
                 "use_keepout": use_keepout,
                 "zones_runtime_dir": zones_runtime_dir,
                 "patrol_runtime_dir": patrol_runtime_dir,

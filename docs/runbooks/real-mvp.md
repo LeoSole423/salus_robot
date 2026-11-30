@@ -133,3 +133,20 @@ Para respaldo consistente usar exportación de ruta o copiar la biblioteca con
 el backend detenido. Al hacer rollback conservar el directorio de estado: el
 backend anterior no consume este archivo. No migrar ni borrar el archivo único
 de waypoints o el estado de patrulla.
+
+## Frenado enclavado experimental en el rover real
+
+`real_mvp.launch.py experimental_collision_hold:=true` selecciona
+`salus_navigation_bt::ObservedRpp` y habilita el enclavamiento del
+árbitro. El valor predeterminado es `false`. En el perfil real la
+reanudación automática permanece desactivada. Tras una predicción
+de colisión durante una meta activa, el árbitro mantiene cero
+velocidad y 100% de freno en modo autónomo. El operador puede asumir
+control manual. La reactivación autónoma después de un enclavamiento
+requiere reiniciar el runtime en una ventana controlada.
+
+La primera verificación se hace con el rover inmovilizado, patrulla
+detenida y E-stop accesible. Verificar que Nav2 esté activo, que el
+controlador use ObservedRpp y que el árbitro lea el parámetro habilitado.
+La orden ROS, la confirmación del controlador de bajo nivel y el
+frenado físico son tres observaciones distintas.
