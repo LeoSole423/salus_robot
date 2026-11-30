@@ -1,3 +1,5 @@
+// Copyright 2026 SALUS maintainers
+
 // Expose controller evidence while preserving Nav2's command and recovery behavior.
 #include <memory>
 #include <stdexcept>
