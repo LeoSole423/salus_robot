@@ -226,3 +226,30 @@ La [prueba con rumbo automático](../patrol-auto-yaw-20261130/README.md)
 reemplaza la secuencia de ángulos explícitos como referencia para el
 arranque de patrulla. El caso cercano se bloqueó con R4 y R3 en ambos
 sentidos, con rumbo inicial calculado por SALUS.
+
+## Selección automática de rumbo de entrada en R3
+
+El barrido offline mantuvo los waypoints y la pose de arranque, con Smac
+Humble sobre un mapa libre de 60 m y resolución de 0,25 m. Se comprobaron
+44 combinaciones por radio para el chunk completo, con ambos sentidos y
+el rumbo original incluido en cada lado. R4 no produjo candidatos que
+pasaran el guard. R3 produjo siete, con 65°, 70° y 80° disponibles en
+ambos sentidos. La prueba manual de ±70° completó dos checkpoints a
+cada lado en Gazebo. El operador aprobó el resultado visual y eligió
+mantener el corredor de RViz como referencia de observación.
+
+El selector R3 de simulación ahora previsualiza el primer chunk cercano
+del bucle de patrulla. Prueba primero el rumbo habitual, y después hasta
+cuatro alternativas interpoladas hacia el rumbo de un arco de entrada
+desde la pose actual, teniendo en cuenta el tramo de salida. Solo envía
+el chunk cuando la geometría del plan completo pasa el guard y la pose
+sigue fresca y próxima a la inicial. La búsqueda tiene un plazo de 8 s.
+El despacho normal vuelve a aplicar las protecciones de Nav2.
+
+En Gazebo, con waypoints automáticos, el prototipo eligió aproximadamente
+±70,2° y acreditó dos checkpoints en ambos sentidos. Con el primer punto
+a (2, 2) m, la patrulla se pausó con `ROUTE_ENTRY_NO_ADMISSIBLE_PLAN`,
+sin enviar un chunk ni mover el robot simulado. El observador de esa
+corrida registró timeout después de la pausa; el servicio de estado
+confirmó el motivo. Las trazas locales están en `artifacts/patrol-entry-auto`,
+`artifacts/patrol-entry-auto-final` y `artifacts/patrol-entry-auto-tight`.

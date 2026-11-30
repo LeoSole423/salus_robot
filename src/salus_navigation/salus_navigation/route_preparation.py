@@ -187,3 +187,24 @@ def prepare(points: list[RouteWaypoint], *, loop: bool, input_count: int, spacin
         spacing_m, chunk_span_m, chunk_max_waypoints,
         auto_yaw_policy="route_tangent" if curve_tangent else "",
     )
+
+
+def entry_heading_candidates(original, start_xy, start_yaw, first_xy, second_xy):
+    """Try the usual heading, then headings between it and a forward arc."""
+    bearing = degrees(atan2(first_xy[1] - start_xy[1], first_xy[0] - start_xy[0]))
+    exit_heading = degrees(atan2(second_xy[1] - first_xy[1], second_xy[0] - first_xy[0]))
+    offset = (bearing - start_yaw + 180.0) % 360.0 - 180.0
+    # A circle tangent to the starting pose turns through twice the bearing offset.
+    # Limit that target heading to the direction of the outgoing leg.
+    arc_heading = start_yaw + 2.0 * offset
+    exit_delta = (exit_heading - start_yaw + 180.0) % 360.0 - 180.0
+    if offset * exit_delta > 0.0 and abs(exit_delta) < abs(2.0 * offset):
+        arc_heading = exit_heading
+    delta = (arc_heading - original + 180.0) % 360.0 - 180.0
+    candidates = [original]
+    for fraction in (0.5, 0.25, 0.75, 1.0):
+        candidate = (original + fraction * delta + 180.0) % 360.0 - 180.0
+        if all(abs((candidate - other + 180.0) % 360.0 - 180.0) >= 2.0
+               for other in candidates):
+            candidates.append(candidate)
+    return candidates

@@ -414,6 +414,9 @@ def generate_launch_description() -> LaunchDescription:
                 "salus_navigation", "route_executor_sim.launch.py", {
                     **common,
                     "route_execution_mode": route_execution_mode,
+                    "preview_patrol_entry": PythonExpression([
+                        "'", LaunchConfiguration("patrol_turn_profile"), "' == 'r3'",
+                    ]),
                     "adaptive_dense_leg_max_m": adaptive_dense_leg_max_m,
                     "adaptive_dense_horizon_m": adaptive_dense_horizon_m,
                     "nav_goal_horizon_m": nav_goal_horizon_m,

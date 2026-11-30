@@ -8,13 +8,16 @@ from __future__ import annotations
 import json
 import threading
 import uuid
-from math import atan2, degrees, hypot, isfinite
+from math import atan2, cos, degrees, hypot, isfinite, radians, sin
 
 import rclpy
 from diagnostic_msgs.msg import DiagnosticStatus, KeyValue
 from geometry_msgs.msg import PoseStamped
+from action_msgs.msg import GoalStatus
+from nav2_msgs.action import ComputePathThroughPoses
 from nav2_msgs.srv import ClearEntireCostmap
 from nav_msgs.msg import Odometry, Path
+from rclpy.action import ActionClient
 from rclpy.clock import Clock, ClockType
 from rclpy.node import Node
 from rclpy.callback_groups import ReentrantCallbackGroup
@@ -32,6 +35,7 @@ from salus_interfaces.srv import (
     SetNavigationProfile, SetNavGoalLL, SetRouteMissionLL,
 )
 
+from .maneuver_guard import inspect_maneuver
 from .route_anchor import AnchorSelection, select_anchor
 from .route_checkpoint_tracker import (
     CheckpointOccurrence, IntermediateCheckpointTracker, PoseSample,
@@ -41,7 +45,7 @@ from .route_chunker import (
 )
 from .route_model import RouteMission, RoutePhase, RouteWaypoint
 from .route_preparation import (
-    dispatch_yaws, prepare, use_curve_tangent_policy, validate_inputs,
+    dispatch_yaws, entry_heading_candidates, prepare, use_curve_tangent_policy, validate_inputs,
 )
 from .route_progress import project
 from .route_recovery import (
@@ -244,6 +248,14 @@ class RouteExecutorNode(Node):
         self.create_timer(0.2, self._tick_recovery,
                           clock=Clock(clock_type=ClockType.STEADY_TIME))
         self.create_timer(0.05, self._tick_action)
+        self._preview_entry = bool(self.declare_parameter("preview_patrol_entry", False).value)
+        self._entry_preview = None
+        if self._preview_entry:
+            self._entry_planner = ActionClient(
+                self, ComputePathThroughPoses, "/compute_path_through_poses")
+            self.create_timer(0.1, self._tick_entry_preview,
+                              clock=Clock(clock_type=ClockType.STEADY_TIME))
+
 
     def _on_pose(self, message: Odometry) -> None:
         received_steady_s = self._steady_now()
@@ -881,7 +893,6 @@ class RouteExecutorNode(Node):
 
     def _send_chunk(self) -> None:
         self._target_offset = len(self._chunk.waypoints) - 1
-        self._prepare_checkpoint_tracker()
         self._recovery_checkpoint_reached = False
         approach_xy = None
         if self._pose is not None:
@@ -897,6 +908,131 @@ class RouteExecutorNode(Node):
             approach_xy=approach_xy,
             approach_heading_deg=self._pose_heading_deg,
         )
+        points = self._chunk.waypoints
+        if (self._preview_entry and self._mission.parent_patrol_id
+                and self._mission.prepared.loop and self._mission.chunk_id == 0 and len(points) >= 2 and points[0].key
+                and not points[0].yaw_explicit and approach_xy is not None
+                and self._pose_heading_deg is not None and self._pose_sample_is_fresh()):
+            goals = [(float(point.map_x), float(point.map_y)) for point in points]
+            distance = hypot(goals[0][0] - approach_xy[0], goals[0][1] - approach_xy[1])
+            if 2.5 < distance <= 8.0:
+                self._cancel_entry_preview()
+                self._goal_epoch += 1
+                self._goal_request_pending = True
+                self._entry_preview = {
+                    "epoch": self._goal_epoch, "start": approach_xy,
+                    "heading": self._pose_heading_deg, "goals": goals, "request": request,
+                    "headings": iter(entry_heading_candidates(
+                        request.yaws_deg[0], approach_xy, self._pose_heading_deg, *goals[:2])),
+                    "deadline": self._steady_now() + 8.0, "future": None, "handle": None,
+                }
+                return
+        self._dispatch_chunk(request)
+
+    def _entry_pose(self, xy, heading):
+        pose = PoseStamped()
+        pose.header.frame_id = "map"
+        pose.header.stamp = self.get_clock().now().to_msg()
+        pose.pose.position.x, pose.pose.position.y = xy
+        half = radians(heading) / 2.0
+        pose.pose.orientation.z, pose.pose.orientation.w = sin(half), cos(half)
+        return pose
+
+    def _tick_entry_preview(self):
+        with self._lock:
+            preview = self._entry_preview
+            if preview is None:
+                return
+            stale = (preview["epoch"] != self._goal_epoch
+                     or self._mission.phase != RoutePhase.ACTIVE)
+            expired = self._steady_now() >= preview["deadline"]
+            if stale or expired:
+                self._cancel_entry_preview()
+                if expired and not stale:
+                    self._pause("ROUTE_ENTRY_PREVIEW_TIMEOUT")
+                return
+            future = preview["future"]
+            if future is None:
+                if not self._entry_planner.server_is_ready():
+                    return
+                heading = next(preview["headings"], None)
+                if heading is None:
+                    self._entry_preview = None
+                    self._pause("ROUTE_ENTRY_NO_ADMISSIBLE_PLAN")
+                    return
+                preview["candidate"] = heading
+                request = preview["request"]
+                goal = ComputePathThroughPoses.Goal()
+                goal.use_start = True
+                goal.planner_id = "GridBased"
+                goal.start = self._entry_pose(preview["start"], preview["heading"])
+                goal.goals = [self._entry_pose(xy, yaw) for xy, yaw in zip(
+                    preview["goals"], [heading, *request.yaws_deg[1:]])]
+                preview["future"] = self._entry_planner.send_goal_async(goal)
+                return
+            if not future.done():
+                return
+            try:
+                response = future.result()
+                if preview["handle"] is None:
+                    if response.accepted:
+                        preview["handle"] = response
+                        preview["future"] = response.get_result_async()
+                    else:
+                        preview["future"] = None
+                    return
+                preview["handle"] = preview["future"] = None
+                if response.status != GoalStatus.STATUS_SUCCEEDED:
+                    return
+                path = response.result.path
+                points = tuple((pose.pose.position.x, pose.pose.position.y) for pose in path.poses)
+                if len(points) < 2 or path.header.frame_id != "map":
+                    return
+                maneuver = inspect_maneuver(
+                    points, robot_yaw=radians(preview["heading"]), goals=preview["goals"])
+                if maneuver.reason:
+                    return
+            except Exception as exc:
+                self._entry_preview = None
+                self._pause(f"ROUTE_ENTRY_PREVIEW_FAILED: {exc}")
+                return
+            self._entry_preview = None
+            if (not self._pose_sample_is_fresh()
+                    or hypot(self._pose.x - preview["start"][0],
+                             self._pose.y - preview["start"][1]) > 0.25
+                    or self._pose_heading_deg is None
+                    or abs((self._pose_heading_deg - preview["heading"] + 180) % 360 - 180) > 5):
+                self._pause("ROUTE_ENTRY_POSE_CHANGED")
+                return
+            request = preview["request"]
+            self._event(
+                DiagnosticStatus.OK, "ROUTE_ENTRY_PLAN_SELECTED",
+                "preflight plan passed maneuver geometry",
+                mission_id=self._mission.mission_id,
+                original_yaw_deg=request.yaws_deg[0], selected_yaw_deg=preview["candidate"],
+            )
+            request.yaw_deg = request.yaws_deg[0] = preview["candidate"]
+            self._dispatch_chunk(request)
+
+    def _cancel_entry_preview(self):
+        preview, self._entry_preview = self._entry_preview, None
+        if preview is None:
+            return
+        if preview["handle"] is not None:
+            preview["handle"].cancel_goal_async()
+        elif preview["future"] is not None:
+            # Acceptance may arrive after invalidation.
+            preview["future"].add_done_callback(self._cancel_late_entry_plan)
+
+    @staticmethod
+    def _cancel_late_entry_plan(future):
+        if future.exception() is None:
+            handle = future.result()
+            if handle is not None and handle.accepted:
+                handle.cancel_goal_async()
+
+    def _dispatch_chunk(self, request):
+        self._prepare_checkpoint_tracker()
         self._event(
             DiagnosticStatus.OK,
             "ROUTE_CHUNK_DISPATCHED",

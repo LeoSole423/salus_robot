@@ -267,3 +267,13 @@ la configuración seleccionada. Se puede verificar el valor efectivo con
 `ros2 param get /planner_server GridBased.minimum_turning_radius` después de
 activar Nav2. El perfil real requiere una habilitación posterior y validación
 en el vehículo.
+
+Con `r3`, el ejecutor simulado evalúa el primer tramo del bucle de patrulla si su
+primer waypoint tiene rumbo automático y está a más de 2,5 m y hasta 8 m.
+Primero solicita a Smac un plan con el rumbo habitual. Si el plan falla
+o contiene un rulo o giro en U, prueba hasta cuatro rumbos derivados del
+arco de entrada y de la dirección del tramo siguiente. Cada prueba
+incluye todo el tramo ordenado. La búsqueda tiene un presupuesto de 8 s
+de reloj monotónico. Se pausa si no hay candidato admisible, cambia la
+pose inicial o se agota el tiempo. El candidato elegido se envía por
+el flujo habitual de Nav2 y vuelve a pasar sus protecciones.
