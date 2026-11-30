@@ -1,0 +1,8 @@
+std_msgs/Header path_header
+uint32 pose_count
+builtin_interfaces/Time blocked_at
+float64 curvature
+---
+bool clear
+# Neither supporting costmap is fresh after this ROS time.
+builtin_interfaces/Time valid_until

@@ -109,3 +109,30 @@ def test_maneuver_stop_applies_brake_and_manual_still_precedes_it():
     manual.twist.linear.x = .25
     assert arbiter.accept_manual(manual, 1).source == CmdVelFinal.SOURCE_MANUAL
     assert arbiter.automatic_output(Twist(), 1) == (None, 'manual_enabled')
+
+
+def test_predicted_collision_hold_rejects_recorded_retry_pulse_and_plan_health():
+    arbiter = CommandArbiter(manual_timeout_s=0.4, monitor_timeout_s=1.0)
+    arbiter.set_scan_received(10.0, source_age_s=0.0)
+    assert arbiter.latch_predicted_collision()
+    assert not arbiter.latch_predicted_collision()
+    arbiter.set_path_health(PathHealth(state=PathHealth.KEEP_PATH))
+    arbiter.set_monitor_state(CollisionMonitorState(action_type=CollisionMonitorState.DO_NOTHING))
+    for speed, now in ((0.0, 10.048), (1.2, 10.182), (0.0, 10.279), (1.2, 12.0)):
+        twist = Twist()
+        twist.linear.x = speed
+        command, reason = arbiter.automatic_output(twist, now)
+        assert reason == "predicted_collision_latched"
+        assert command.twist.linear.x == 0.0
+        assert command.brake_pct == 100
+        assert command.source == CmdVelFinal.SOURCE_SAFETY
+
+
+def test_manual_takeover_suspends_hold_without_reauthorizing_autonomy():
+    arbiter = CommandArbiter(manual_timeout_s=0.4, monitor_timeout_s=1.0)
+    assert arbiter.latch_predicted_collision()
+    arbiter.set_manual_mode(True)
+    assert arbiter.collision_hold_output() is None
+    assert arbiter.accept_manual(CmdVelFinal(), 10.0) is not None
+    arbiter.set_manual_mode(False)
+    assert arbiter.collision_hold_output().brake_pct == 100

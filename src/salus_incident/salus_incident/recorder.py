@@ -35,6 +35,7 @@ TOPICS = frozenset("""
 /local_costmap/costmap_updates /global_costmap/costmap /global_costmap/costmap_updates
 /collision_monitor_state /nav_command_server/events /nav_command_server/telemetry
 /cmd_vel /cmd_vel_safe /cmd_vel_final /controller/drive_telemetry /rosout
+/controller_server/path_events
 /navigate_to_pose/_action/status /navigate_through_poses/_action/status
 /follow_path/_action/status /diagnostics
 """.split())
@@ -216,6 +217,10 @@ class Recorder(Node):
             message = deserialize_message(raw, cls)
             if message.state == message.STOP_AND_WAIT and message.reason.endswith(":PLANNER_U_TURN"):
                 reason = "PLANNER_U_TURN"
+        elif topic == "/controller_server/path_events":
+            message = deserialize_message(raw, cls)
+            if message.kind == message.COLLISION_PREDICTED:
+                reason = "PREDICTED_COLLISION"
         elif topic == "/rosout":
             message = deserialize_message(raw, cls)
             if message.name == self.get_name():

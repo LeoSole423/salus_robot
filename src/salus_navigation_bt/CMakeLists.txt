@@ -4,6 +4,9 @@ project(salus_navigation_bt)
 find_package(ament_cmake REQUIRED)
 find_package(behaviortree_cpp_v3 REQUIRED)
 find_package(nav2_behavior_tree REQUIRED)
+find_package(nav2_core REQUIRED)
+find_package(nav2_regulated_pure_pursuit_controller REQUIRED)
+find_package(pluginlib REQUIRED)
 find_package(nav2_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
@@ -19,6 +22,13 @@ ament_target_dependencies(salus_path_health_condition_bt_node
   behaviortree_cpp_v3 nav2_behavior_tree nav_msgs geometry_msgs rclcpp salus_interfaces
 )
 install(TARGETS salus_path_health_condition_bt_node LIBRARY DESTINATION lib)
+
+add_library(salus_observed_rpp SHARED src/observed_rpp.cpp)
+target_compile_features(salus_observed_rpp PRIVATE cxx_std_17)
+ament_target_dependencies(salus_observed_rpp
+  nav2_core nav2_regulated_pure_pursuit_controller pluginlib salus_interfaces)
+pluginlib_export_plugin_description_file(nav2_core controller_plugins.xml)
+install(TARGETS salus_observed_rpp LIBRARY DESTINATION lib)
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)

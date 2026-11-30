@@ -39,6 +39,7 @@ class Future:
 def make_server(*, handle=None, pending=False, manual=False, timeout_s=0.01):
     server = object.__new__(NavCommandServer)
     server._lock = threading.Lock()
+    server._experimental_collision_hold = False
     server._goal_epoch = 3
     server._planner_failure = PlannerFailureEvidence()
     server._planner_failure.begin_goal(3)
@@ -219,3 +220,34 @@ def test_terminal_result_event_id_does_not_advance_on_unrelated_events() -> None
     )
     assert unrelated_event_id == 15
     assert server._goal_result_event_id == 14
+
+
+def test_waypoint_bypass_arms_active_brake_only_after_terminal_goal():
+    from std_srvs.srv import Trigger
+    from salus_interfaces.msg import CmdVelFinal, ControllerPathEvent
+    from salus_navigation.nav_command_server import CommandArbiter
+
+    server = make_server(handle=FakeHandle())
+    server._arbiter = CommandArbiter(manual_timeout_s=.4, monitor_timeout_s=1.)
+    server._restart_plan_sequence = 7
+    stamp = ControllerPathEvent().stamp
+    stamp.sec = 10
+    server.get_clock = lambda: SimpleNamespace(now=lambda: SimpleNamespace(to_msg=lambda: stamp))
+    commands = []
+    server._publish = commands.append
+
+    def arm():
+        return server._on_hold_for_waypoint_bypass(Trigger.Request(), Trigger.Response())
+
+    assert not arm().success
+    assert not commands
+    server._goal_handle = None
+    server._arbiter.set_manual_mode(True)
+    assert not arm().success
+    assert not commands
+    server._arbiter.set_manual_mode(False)
+    assert arm().success
+    assert server._collision_event.plan_sequence == 7
+    assert server._collision_event.stamp.sec == 10
+    assert commands[-1].brake_pct == 100
+    assert commands[-1].source == CmdVelFinal.SOURCE_SAFETY

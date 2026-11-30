@@ -23,6 +23,7 @@ def _include(package: str, launch_file: str, arguments=None, condition=None):
 
 def generate_launch_description() -> LaunchDescription:
     use_sim_time = LaunchConfiguration("use_sim_time")
+    experimental_collision_hold = LaunchConfiguration("experimental_collision_hold")
     gz_args = LaunchConfiguration("gz_args")
     world = LaunchConfiguration("world")
     spawn_x = LaunchConfiguration("spawn_x")
@@ -73,6 +74,7 @@ def generate_launch_description() -> LaunchDescription:
     return LaunchDescription(
         [
             DeclareLaunchArgument("use_sim_time", default_value="true"),
+            DeclareLaunchArgument("experimental_collision_hold", default_value="false"),
             DeclareLaunchArgument("incident_recording", default_value="false"),
             DeclareLaunchArgument("recordings_config", default_value=""),
             DeclareLaunchArgument("incident_root", default_value="runtime/incidents"),
@@ -363,7 +365,8 @@ def generate_launch_description() -> LaunchDescription:
                 condition=IfCondition(obstacle_detection_enabled),
             ),
             _include(
-                "salus_navigation", "safety_arbitration_sim.launch.py", common,
+                "salus_navigation", "safety_arbitration_sim.launch.py",
+                {**common, "experimental_collision_hold": experimental_collision_hold},
                 condition=IfCondition(obstacle_detection_enabled),
             ),
             _include(
@@ -385,7 +388,8 @@ def generate_launch_description() -> LaunchDescription:
                 "salus_navigation",
                 "navigation_core_sim.launch.py",
                 {"use_sim_time": use_sim_time, "use_keepout": use_keepout,
-                 "nav2_params_file": nav2_params_file},
+                 "nav2_params_file": nav2_params_file,
+                 "experimental_collision_hold": experimental_collision_hold},
                 condition=IfCondition(PythonExpression([
                     "'", launch_navigation, "'.lower() == 'true' and ",
                     obstacle_detection_enabled,
@@ -409,6 +413,7 @@ def generate_launch_description() -> LaunchDescription:
                 "salus_navigation", "route_executor_sim.launch.py", {
                     **common,
                     "route_execution_mode": route_execution_mode,
+                    "experimental_waypoint_occupancy_evidence": experimental_collision_hold,
                     "adaptive_dense_leg_max_m": adaptive_dense_leg_max_m,
                     "adaptive_dense_horizon_m": adaptive_dense_horizon_m,
                     "nav_goal_horizon_m": nav_goal_horizon_m,

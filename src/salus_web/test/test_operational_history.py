@@ -229,3 +229,22 @@ def test_long_patrol_summarizes_repeated_visits_without_hiding_operational_event
     assert len(first["items"]) == 100 and len(more["items"]) == 25
     export = history.query("history_patrol", {"patrol_id": patrol_id})
     assert len(export["items"]) == 100 and export["next"]
+
+
+def test_skipped_waypoint_is_linked_to_patrol_without_visit_credit(tmp_path):
+    history = OperationalHistory(tmp_path / "history.sqlite", "rover", Mock())
+    try:
+        history.nav_event("route_executor", "ROUTE_LOOP_STARTED", 0, {"mission_id": "route"})
+        history.nav_event("route_executor", "ROUTE_CHECKPOINT_SKIPPED", 1, {
+            "mission_id": "route", "input_index": 36, "next_input_index": 37,
+            "loop_iteration": 1, "reason_code": "WAYPOINT_OCCUPIED",
+        })
+    finally:
+        history.close()
+    patrol, = history.query("history_list", {"view": "patrols"})["items"]
+    detail = history.query("history_patrol", {"patrol_id": patrol["id"]})
+    skipped, = [item for item in detail["items"] if item["code"] == "ROUTE_CHECKPOINT_SKIPPED"]
+    assert skipped["category"] == "navigation"
+    assert str(skipped["details"]["input_index"]) == "36"
+    assert str(skipped["details"]["next_input_index"]) == "37"
+    assert all(item["code"] != "ROUTE_CHECKPOINT_REACHED" for item in detail["items"])

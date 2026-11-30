@@ -4,6 +4,8 @@ from array import array
 import gc
 from types import SimpleNamespace
 
+import pytest
+
 from nav2_msgs.msg import Costmap
 from nav_msgs.msg import Path
 from geometry_msgs.msg import PoseStamped
@@ -161,6 +163,39 @@ def test_sim_extended_horizon_replans_while_turning_room_remains():
     assert second.reason == "far_obstacle_persistent"
     assert second.state == PathHealth.REPLAN
     assert 18.0 - 2.6 > 12.0
+
+
+@pytest.mark.parametrize(
+    ("second_costmap_s", "persistent", "expected"),
+    [
+        (1.0, True, (1.0, 1.0)),
+        (0.75, True, (1.0, 0.75)),
+        (1.25, True, (1.25, 1.25)),
+        (1.0, False, (None, None)),
+        (0.75, False, (None, None)),
+    ],
+)
+def test_far_confirmation_against_costmap_cadence(second_costmap_s, persistent, expected):
+    path = make_path([(1, 1), (20, 1)])
+    blocked = ((48, 4, 254),)
+    observed = []
+    for persistence in (1.0, 0.5):
+        policy = PathHealthPolicy(max_distance_m=18.0, far_persistence_s=persistence)
+        first_replan = None
+        latest = costmap(blocked, stamp=10.0)
+        for tick in range(31):
+            elapsed = tick * 0.05
+            if elapsed >= second_costmap_s and latest.stamp_s == 10.0:
+                latest = costmap(blocked if persistent else (), stamp=10 + elapsed)
+            result = policy.evaluate(
+                path, robot_x=1 + 1.6 * elapsed, robot_y=1,
+                costmap=latest, now_s=10 + elapsed,
+            )
+            if result.reason == "far_obstacle_persistent":
+                first_replan = elapsed
+                break
+        observed.append(first_replan)
+    assert tuple(observed) == expected
 
 
 def test_near_obstacle_and_distant_candidate_remain_strict():

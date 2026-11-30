@@ -4,7 +4,7 @@ from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
+from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
@@ -13,6 +13,7 @@ from launch_ros.parameter_descriptions import ParameterValue
 def generate_launch_description() -> LaunchDescription:
     use_sim_time = LaunchConfiguration("use_sim_time")
     use_keepout = LaunchConfiguration("use_keepout")
+    experimental_collision_hold = LaunchConfiguration("experimental_collision_hold")
     obstacle_detection_required = LaunchConfiguration("obstacle_detection_required")
     config_dir = Path(get_package_share_directory("salus_navigation")) / "config"
     config = LaunchConfiguration("nav2_params_file")
@@ -31,6 +32,7 @@ def generate_launch_description() -> LaunchDescription:
     actions = [
         DeclareLaunchArgument("maneuver_wait_s", default_value="15.0"),
         DeclareLaunchArgument("use_sim_time", default_value="true"),
+        DeclareLaunchArgument("experimental_collision_hold", default_value="false"),
         DeclareLaunchArgument("use_keepout", default_value="true"),
         DeclareLaunchArgument("obstacle_detection_required", default_value="true"),
         DeclareLaunchArgument(
@@ -38,21 +40,30 @@ def generate_launch_description() -> LaunchDescription:
             description="Explicit Nav2 parameter file for repeatable evaluation profiles.",
         ),
     ]
-    actions.extend(
-        Node(package=package, executable=executable, name=name, output="screen", parameters=params,
-             remappings=remappings + (
-                 [("goal_pose", "/nav2/internal_goal_pose")]
-                 if name == "bt_navigator" else []
-             ))
-        for package, executable, name in nodes
-    )
+    def launch_nav2_nodes(context):
+        observe_controller = experimental_collision_hold.perform(context).lower() == "true"
+        return [
+            Node(
+                package=package, executable=executable, name=name, output="screen",
+                parameters=params + (
+                    [{"FollowPath.plugin": "salus_navigation_bt::ObservedRpp"}]
+                    if observe_controller and name == "controller_server" else []
+                ),
+                remappings=remappings + (
+                    [("goal_pose", "/nav2/internal_goal_pose")] if name == "bt_navigator" else []
+                ),
+            )
+            for package, executable, name in nodes
+        ]
+
+    actions.append(OpaqueFunction(function=launch_nav2_nodes))
     actions.append(Node(
         package="salus_navigation", executable="nav_observer", name="nav_observer",
         output="screen", parameters=[{"use_sim_time": ParameterValue(use_sim_time, value_type=bool)}],
     ))
     actions.append(Node(
         package="salus_navigation", executable="path_health", name="path_health",
-        output="screen", parameters=[{
+        output="screen", parameters=[config, {
             "use_sim_time": ParameterValue(use_sim_time, value_type=bool),
             # Costmap publication can briefly stall while Gazebo/keepout
             # reloads.  Five seconds still fails safe, but avoids treating a
@@ -60,6 +71,8 @@ def generate_launch_description() -> LaunchDescription:
             "costmap_timeout_s": 5.0,
             "maneuver_wait_s": ParameterValue(LaunchConfiguration("maneuver_wait_s"), value_type=float),
             "max_distance_m": 18.0,
+            "experimental_restart_evidence": ParameterValue(
+                experimental_collision_hold, value_type=bool),
         }],
     ))
     actions.append(Node(
