@@ -188,6 +188,7 @@ class NavCommandServer(Node):
             "path_health_topic": "/path_health",
             "obstacle_detection_required": True,
             "experimental_collision_hold": False,
+            "experimental_collision_restart": True,
             "manual_cmd_timeout_s": 0.4, "collision_monitor_timeout_s": 1.0,
             "manual_watchdog_hz": 10.0, "nav_telemetry_hz": 5.0, "brake_hold_publish_hz": 10.0,
             "telemetry_topic": "/nav_command_server/telemetry", "event_topic": "/nav_command_server/events",
@@ -209,6 +210,7 @@ class NavCommandServer(Node):
             obstacle_detection_required=bool(p("obstacle_detection_required")),
         )
         self._experimental_collision_hold = bool(p("experimental_collision_hold"))
+        self._experimental_collision_restart = bool(p("experimental_collision_restart"))
         self._collision_event = None
         self._waypoint_hold_id = ""
         self._restart_permission = None
@@ -407,7 +409,8 @@ class NavCommandServer(Node):
                 self._restart_permission = None
                 return
             if message.kind == ControllerPathEvent.COMMAND_PREVIEW:
-                self._request_restart_validation_locked(message)
+                if self._experimental_collision_restart:
+                    self._request_restart_validation_locked(message)
                 return
             if message.kind != ControllerPathEvent.COLLISION_PREDICTED:
                 return
