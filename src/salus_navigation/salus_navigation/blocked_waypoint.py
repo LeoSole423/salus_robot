@@ -1,0 +1,87 @@
+"""Conservative occupancy evidence for a single pending patrol checkpoint."""
+
+import math
+
+from .restart_clearance import footprint_cells
+from .route_model import RouteChunk
+
+
+def eligible_checkpoint(point):
+    return point.key and point.role == "normal" and not point.action_json and not point.yaw_explicit
+
+
+class WaypointOccupancy:
+    """Require consecutive lethal observations for the same checkpoint occurrence."""
+
+    def __init__(self):
+        self._key = None
+        self._first_stamp = None
+        self._last_stamp = None
+        self._received_at = None
+
+    def observe(self, key, point, grid, *, received_at):
+        if key != self._key:
+            self._key = key
+            self._first_stamp = None
+            self._last_stamp = None
+            self._received_at = None
+        if not math.isfinite(grid.stamp_s) or grid.stamp_s <= 0:
+            self._first_stamp = None
+            return
+        if self._last_stamp is not None and grid.stamp_s <= self._last_stamp:
+            return
+        if self._received_at is not None and received_at - self._received_at > 2.0:
+            self._first_stamp = None
+        self._last_stamp = grid.stamp_s
+        self._received_at = received_at
+        values = (point.map_x, point.map_y, point.yaw_deg, grid.resolution,
+                  grid.origin_x, grid.origin_y)
+        if (not eligible_checkpoint(point) or grid.resolution <= 0
+                or any(value is None or not math.isfinite(value) for value in values)
+                or len(grid.data) != grid.width * grid.height):
+            self._first_stamp = None
+            return
+        cells = footprint_cells(grid, point.map_x, point.map_y, math.radians(point.yaw_deg), .35)
+        if cells is None or 255 in cells or 254 not in cells:
+            self._first_stamp = None
+        elif self._first_stamp is None:
+            self._first_stamp = grid.stamp_s
+
+    def confirmed(self, key, *, now):
+        return (self._key == key and self._first_stamp is not None
+                and self._last_stamp - self._first_stamp >= 1.0
+                and 0 <= now - self._received_at < 1.0)
+
+
+def bypass_checkpoint(route, chunk, occurrence, *, robot_xy, horizon_m):
+    """Build a provisional Nav2 goal at the next real checkpoint.
+
+    Leave the prepared route and the current chunk intact until the
+    replacement is authorized. Indices here refer to the expanded route.
+    """
+    offset, input_index, iteration = occurrence
+    if (not route.loop or not 0 <= offset < len(chunk.waypoints)
+            or not math.isfinite(horizon_m) or horizon_m <= 0):
+        return None
+    point = chunk.waypoints[offset]
+    if (not eligible_checkpoint(point) or point.input_index != input_index
+            or occurrence not in chunk.checkpoint_occurrences):
+        return None
+    total = len(route.waypoints)
+    origin = (chunk.start + offset) % total
+    if route.waypoints[origin] != point:
+        return None
+    for advance in range(1, total):
+        absolute = origin + advance
+        index = absolute % total
+        successor = route.waypoints[index]
+        if not successor.key:
+            continue
+        coords = (successor.map_x, successor.map_y)
+        if (any(value is None or not math.isfinite(value) for value in (*robot_xy, *coords))
+                or math.dist(robot_xy, coords) > horizon_m):
+            return None
+        # A hard successor remains a terminal goal and keeps its action.
+        next_iteration = iteration + absolute // total
+        return RouteChunk((successor,), index, index, next_iteration, (next_iteration,))
+    return None

@@ -4,7 +4,7 @@ from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
+from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
@@ -12,6 +12,7 @@ from launch_ros.parameter_descriptions import ParameterValue
 
 def generate_launch_description() -> LaunchDescription:
     use_keepout = LaunchConfiguration("use_keepout")
+    collision_hold = LaunchConfiguration("experimental_collision_hold")
     config_dir = Path(get_package_share_directory("salus_navigation")) / "config"
     config = str(config_dir / "nav2_core_real.yaml")
     bt_xml = str(config_dir / "navigation_core.xml")
@@ -31,21 +32,31 @@ def generate_launch_description() -> LaunchDescription:
     actions = [
         DeclareLaunchArgument("maneuver_wait_s", default_value="15.0"),
         DeclareLaunchArgument("use_keepout", default_value="true"),
+        DeclareLaunchArgument("patrol_turn_profile", default_value="standard",
+                              choices=["standard", "r3"]),
+        DeclareLaunchArgument("experimental_collision_hold", default_value="false"),
     ]
-    actions.extend(
-        Node(
-            package=package,
-            executable=executable,
-            name=name,
-            output="screen",
-            parameters=params,
-            remappings=remappings + (
-                [("goal_pose", "/nav2/internal_goal_pose")]
-                if name == "bt_navigator" else []
-            ),
-        )
-        for package, executable, name in nodes
-    )
+    def launch_nav2_nodes(context):
+        enabled = collision_hold.perform(context).lower() == "true"
+        tight_turns = LaunchConfiguration("patrol_turn_profile").perform(context) == "r3"
+        return [
+            Node(
+                package=package, executable=executable, name=name, output="screen",
+                parameters=params + (
+                    [{"FollowPath.plugin": "salus_navigation_bt::ObservedRpp"}]
+                    if enabled and name == "controller_server" else []
+                ) + (
+                    [{"GridBased.minimum_turning_radius": 3.0}]
+                    if tight_turns and name == "planner_server" else []
+                ),
+                remappings=remappings + (
+                    [("goal_pose", "/nav2/internal_goal_pose")] if name == "bt_navigator" else []
+                ),
+            )
+            for package, executable, name in nodes
+        ]
+
+    actions.append(OpaqueFunction(function=launch_nav2_nodes))
     actions.extend([
         Node(
             package="salus_navigation",

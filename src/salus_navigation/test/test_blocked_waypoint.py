@@ -1,0 +1,71 @@
+from dataclasses import replace
+
+from salus_navigation.blocked_waypoint import WaypointOccupancy
+from salus_navigation.route_model import RouteWaypoint
+from test_restart_clearance import grid
+
+
+def test_requires_distinct_lethal_maps_and_fresh_receipt():
+    evidence = WaypointOccupancy()
+    point = RouteWaypoint(0., 0., 0., 36, map_x=0., map_y=0.)
+    key = ("mission", 1, 36)
+    evidence.observe(key, point, grid((1.35, .1, 254)), received_at=10.)
+    evidence.observe(key, point, grid((1.35, .1, 254)), received_at=11.)
+    assert not evidence.confirmed(key, now=11.)
+    evidence.observe(key, point, grid((1.35, .1, 254), stamp=11.), received_at=11.)
+    assert evidence.confirmed(key, now=11.5)
+    assert not evidence.confirmed(key, now=12.)
+    assert not evidence.confirmed(("mission", 2, 36), now=11.5)
+
+
+def test_inflation_and_protected_checkpoints_do_not_confirm():
+    point = RouteWaypoint(0., 0., 0., 36, map_x=0., map_y=0.)
+    for target, cost in ((point, 253), (replace(point, role="hard"), 254),
+                         (replace(point, action_json="{}"), 254),
+                         (replace(point, yaw_explicit=True), 254),
+                         (replace(point, key=False), 254)):
+        evidence = WaypointOccupancy()
+        for stamp in (10., 11.):
+            evidence.observe(0, target, grid((1.35, .1, cost), stamp=stamp), received_at=stamp)
+        assert not evidence.confirmed(0, now=11.)
+
+
+def test_free_update_breaks_confirmation_sequence():
+    evidence = WaypointOccupancy()
+    point = RouteWaypoint(0., 0., 0., 36, map_x=0., map_y=0.)
+    evidence.observe(0, point, grid((1.35, .1, 254), stamp=10.), received_at=10.)
+    evidence.observe(0, point, grid(stamp=11.), received_at=11.)
+    evidence.observe(0, point, grid((1.35, .1, 254), stamp=12.), received_at=12.)
+    assert not evidence.confirmed(0, now=12.)
+
+
+def test_bypass_selects_next_real_point_without_modifying_route():
+    from salus_navigation.blocked_waypoint import bypass_checkpoint
+    from salus_navigation.route_model import PreparedRoute, RouteChunk
+
+    blocked = RouteWaypoint(0., 0., 0., 36, map_x=4., map_y=0.)
+    synthetic = replace(blocked, key=False, map_x=8.)
+    successor = replace(blocked, input_index=37, role="hard", map_x=12.)
+    points = (blocked, synthetic, successor)
+    route = PreparedRoute(points, True, 2, 4., 20., 3)
+    active = RouteChunk((blocked,), 0, 0, 1, (1,))
+    result = bypass_checkpoint(route, active, (0, 36, 1), robot_xy=(0., 0.), horizon_m=20.)
+    assert result.waypoints == (successor,)
+    assert result.checkpoint_occurrences == ((0, 37, 1),)
+    assert route.waypoints == points
+    assert bypass_checkpoint(route, active, (0, 36, 1), robot_xy=(0., 0.), horizon_m=10.) is None
+
+
+def test_bypass_wrap_preserves_checkpoint_iteration():
+    from salus_navigation.blocked_waypoint import bypass_checkpoint
+    from salus_navigation.route_model import PreparedRoute, RouteChunk
+
+    first = RouteWaypoint(0., 0., 0., 0, map_x=0., map_y=0.)
+    last = replace(first, input_index=1, map_x=7.)
+    route = PreparedRoute((first, last), True, 2, 4., 20., 3)
+    chunk = RouteChunk((last, first), 1, 0, 3, (3, 4))
+    result = bypass_checkpoint(route, chunk, (0, 1, 3), robot_xy=(1., 0.), horizon_m=20.)
+    assert result.checkpoint_occurrences == ((0, 0, 4),)
+    assert bypass_checkpoint(
+        replace(route, loop=False), chunk, (0, 1, 3), robot_xy=(1., 0.), horizon_m=20.,
+    ) is None

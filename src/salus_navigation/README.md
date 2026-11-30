@@ -253,19 +253,19 @@ no lanza controller/UART/simulador. El artefacto conserva el payload de ruta que
 salus_web entrega a Cockpit. La ejecución física y la distancia de frenado no
 están validadas.
 
-### Perfil de patrulla R3 en Gazebo
+### Perfil experimental de patrulla R3
 
 ```bash
 ros2 launch salus_bringup sim_operational.launch.py patrol_turn_profile:=r3 rviz:=true
 ```
 
 El selector `patrol_turn_profile` está disponible en los launches de
-simulación. `standard` conserva el archivo Nav2 seleccionado. `r3` carga
+simulación y en el bringup real. `standard` conserva el archivo Nav2 seleccionado. `r3` carga
 `GridBased.minimum_turning_radius=3.0` en Smac al configurar el planificador,
 con la velocidad, el límite de dirección y las protecciones de maniobras de
 la configuración seleccionada. Se puede verificar el valor efectivo con
 `ros2 param get /planner_server GridBased.minimum_turning_radius` después de
-activar Nav2. El perfil real requiere una habilitación posterior y validación
+activar Nav2. El perfil real se habilita explícitamente y requiere validación
 en el vehículo.
 
 Con `r3`, el ejecutor simulado evalúa el primer tramo del bucle de patrulla si su

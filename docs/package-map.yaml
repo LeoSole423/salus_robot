@@ -59,6 +59,7 @@ packages:
     status: ported_nav2_routes_recovery_capability_profiles_patrol_battery_home_and_snapshot_real_composed_pc_validated
   salus_navigation_bt:
     owner: autonomy_bt
+    simulation_controller_evidence: observed_rpp_publishes_plan_receipt_and_predicted_collision
     maneuver_admission: guarded_pipeline_cancels_old_follower_during_replan_wait
     build_type: ament_cmake
     language: cpp

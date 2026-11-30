@@ -9,6 +9,11 @@ SALUS_FCU_URL="${SALUS_FCU_URL:-/dev/ttyACM0:921600}"
 SALUS_SERIAL_PORT="${SALUS_SERIAL_PORT:-/dev/ttyUSB0}"
 SALUS_BATTERY_SERIAL_PORT="${SALUS_BATTERY_SERIAL_PORT:?Set an explicit battery device path}"
 SALUS_USE_KEEPOUT="${SALUS_USE_KEEPOUT:-true}"
+SALUS_PATROL_TURN_PROFILE="${SALUS_PATROL_TURN_PROFILE:-standard}"
+case "${SALUS_PATROL_TURN_PROFILE}" in
+  standard|r3) ;;
+  *) echo "SALUS_PATROL_TURN_PROFILE must be standard or r3" >&2; exit 2 ;;
+esac
 SALUS_ZONES_RUNTIME_DIR="${SALUS_ZONES_RUNTIME_DIR:-runtime/zones}"
 SALUS_PATROL_RUNTIME_DIR="${SALUS_PATROL_RUNTIME_DIR:-/ros2_ws/log/runtime/patrol}"
 SALUS_WEB_ROUTES_FILE="${SALUS_WEB_ROUTES_FILE:-/ros2_ws/state/web/routes.json}"
@@ -49,6 +54,7 @@ exec "${runtime_exec}" "${runtime_args[@]}" -- \
     ntrip_config_path:=${ntrip_config_container} \
     serial_port:=${SALUS_SERIAL_PORT} \
     battery_serial_port:=${SALUS_BATTERY_SERIAL_PORT} \
+    patrol_turn_profile:=${SALUS_PATROL_TURN_PROFILE} \
     use_keepout:=${SALUS_USE_KEEPOUT} \
     zones_runtime_dir:=${SALUS_ZONES_RUNTIME_DIR} \
     patrol_runtime_dir:=${SALUS_PATROL_RUNTIME_DIR} \

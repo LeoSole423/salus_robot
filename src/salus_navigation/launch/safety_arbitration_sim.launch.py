@@ -15,6 +15,7 @@ def generate_launch_description() -> LaunchDescription:
     config = Path(get_package_share_directory("salus_navigation")) / "config" / "collision_monitor.yaml"
     return LaunchDescription([
         DeclareLaunchArgument("use_sim_time", default_value="true"),
+        DeclareLaunchArgument("experimental_collision_hold", default_value="false"),
         Node(
             package="nav2_collision_monitor",
             executable="collision_monitor",
@@ -37,6 +38,8 @@ def generate_launch_description() -> LaunchDescription:
             parameters=[{
                 "use_sim_time": ParameterValue(use_sim_time, value_type=bool),
                 "forward_cmd_vel_safe_without_goal": True,
+                "experimental_collision_hold": ParameterValue(
+                    LaunchConfiguration("experimental_collision_hold"), value_type=bool),
             }],
         ),
     ])

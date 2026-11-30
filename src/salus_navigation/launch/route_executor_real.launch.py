@@ -28,6 +28,7 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument("nav_goal_horizon_m", default_value="120.0"),
         DeclareLaunchArgument(
             "route_progress_pose_max_age_s", default_value="0.5"),
+        DeclareLaunchArgument("preview_patrol_entry", default_value="false"),
         Node(
             package="salus_navigation",
             executable="route_executor",
@@ -36,6 +37,8 @@ def generate_launch_description() -> LaunchDescription:
             parameters=[{
                 "use_sim_time": ParameterValue(use_sim_time, value_type=bool),
                 "route_execution_mode": route_execution_mode,
+                "preview_patrol_entry": ParameterValue(
+                    LaunchConfiguration("preview_patrol_entry"), value_type=bool),
                 "adaptive_dense_leg_max_m": ParameterValue(
                     adaptive_dense_leg_max_m, value_type=float),
                 "adaptive_dense_horizon_m": ParameterValue(

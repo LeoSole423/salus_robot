@@ -15,7 +15,12 @@ from diagnostic_msgs.msg import DiagnosticStatus, KeyValue
 from geometry_msgs.msg import PoseStamped
 from action_msgs.msg import GoalStatus
 from nav2_msgs.action import ComputePathThroughPoses
+from nav2_msgs.msg import Costmap
 from nav2_msgs.srv import ClearEntireCostmap
+
+from .blocked_waypoint import WaypointOccupancy, bypass_checkpoint
+from std_srvs.srv import Trigger
+from .path_health import costmap_view_from_message
 from nav_msgs.msg import Odometry, Path
 from rclpy.action import ActionClient
 from rclpy.clock import Clock, ClockType
@@ -125,6 +130,11 @@ class RouteExecutorNode(Node):
         self.declare_parameter("route_progress_pose_max_age_s", 0.5)
         self.declare_parameter("fromll_timeout_s", 2.0)
         self.declare_parameter("blocked_persistence_s", 1.5)
+        self._waypoint_occupancy = WaypointOccupancy()
+        self._waypoint_bypass = None
+        self._reported_occupied_waypoint = None
+        self._waypoint_occupancy_enabled = bool(
+            self.declare_parameter("experimental_waypoint_occupancy_evidence", False).value)
         self.declare_parameter("blocked_retry_wait_s", 5.0)
         self.declare_parameter("blocked_retry_max_attempts", 3)
         self.declare_parameter("blocked_retry_reanchor_tolerance_m", 8.0)
@@ -225,6 +235,13 @@ class RouteExecutorNode(Node):
         self.create_subscription(Odometry, "/odometry/global", self._on_pose, 10)
         self.create_subscription(NavTelemetry, "/nav_command_server/telemetry", self._on_telemetry, 10)
         self.create_subscription(PathHealth, "/path_health", self._on_path_health, 10)
+        if self._waypoint_occupancy_enabled:
+            self._bypass_hold = self.create_client(
+                Trigger, "/nav_command_server/hold_for_waypoint_bypass")
+            self.create_subscription(NavEvent, "/nav_command_server/events",
+                                     self._on_bypass_event, 10)
+            self.create_subscription(Costmap, "/global_costmap/costmap_raw",
+                                     self._on_waypoint_costmap, 10)
         self._events = self.create_publisher(NavEvent, "/nav_command_server/events", 10)
         route_path_qos = QoSProfile(
             history=HistoryPolicy.KEEP_LAST,
@@ -562,6 +579,7 @@ class RouteExecutorNode(Node):
         if previous.standalone_loop and previous.phase in (RoutePhase.ACTIVE, RoutePhase.PAUSED):
             self._event(DiagnosticStatus.OK, "ROUTE_LOOP_REPLACED", "loop route replaced",
                         mission_id=previous.mission_id)
+        self._waypoint_bypass = None
         self._mission, self._preparation = mission, None
         self._event(
             DiagnosticStatus.OK, "ROUTE_PREPARATION_COMPLETED",
@@ -571,6 +589,40 @@ class RouteExecutorNode(Node):
             self._event(DiagnosticStatus.OK, "ROUTE_LOOP_STARTED", "standalone loop route activated",
                         mission_id=mission.mission_id, phase="PATROL")
         self._dispatch()
+
+    def _pending_waypoint_for_occupancy(self):
+        route = self._mission.prepared
+        if route is None or not route.loop or self._chunk is None:
+            return None
+        for offset, index, iteration in self._chunk.checkpoint_occurrences:
+            key = (self._mission.mission_id, iteration, index)
+            if key not in self._reached_occurrences:
+                return key, self._chunk.waypoints[offset]
+        return None
+
+    def _on_waypoint_costmap(self, message):
+        if message.header.frame_id != "map":
+            return
+        with self._lock:
+            pending = self._pending_waypoint_for_occupancy()
+            if pending is not None:
+                key, point = pending
+                now = self._steady_now()
+                grid = costmap_view_from_message(message)
+                source_age = self.get_clock().now().nanoseconds / 1e9 - grid.stamp_s
+                if not 0 <= source_age < 1.0:
+                    self._waypoint_occupancy = WaypointOccupancy()
+                    return
+                self._waypoint_occupancy.observe(key, point, grid, received_at=now)
+                if (key != self._reported_occupied_waypoint
+                        and self._waypoint_occupancy.confirmed(key, now=now)):
+                    self._reported_occupied_waypoint = key
+                    self._event(
+                        DiagnosticStatus.WARN, "ROUTE_CHECKPOINT_OCCUPIED",
+                        "lethal occupancy intersects the pending checkpoint footprint",
+                        mission_id=key[0], loop_iteration=key[1], input_index=key[2],
+                        reason_code="WAYPOINT_OCCUPIED",
+                    )
 
     def _on_path_health(self, message: PathHealth) -> None:
         self._path_health = message
@@ -600,6 +652,11 @@ class RouteExecutorNode(Node):
             ):
                 return
             self._last_result_event_id = int(message.nav_result_event_id)
+            bypass = getattr(self, "_waypoint_bypass", None)
+            if bypass is not None:
+                if bypass["stage"] == "validating":
+                    self._fail_waypoint_bypass("WAYPOINT_BYPASS_GOAL_TERMINAL")
+                return
             if (message.nav_result_text == "succeeded"
                     and self._path_health is not None
                     and self._path_health.reason.startswith("maneuver:")):
@@ -625,12 +682,116 @@ class RouteExecutorNode(Node):
                     return
                 self._pause(f"navigation {message.nav_result_text}")
 
+    def _begin_waypoint_bypass(self, reason):
+        if (not self._waypoint_occupancy_enabled or self._pose is None or self._action is not None
+                or self._goal_request_pending or self._recovery_clears is not None):
+            return False
+        if (self._nav_failure_code != "NO_VALID_PATH" and reason not in (
+                "path_collision", "clearance_degraded",
+                "candidate_invalid:path_collision", "candidate_invalid:clearance_degraded",
+                "maneuver:NEEDS_OPERATOR:PLANNER_LOOP")):
+            return False
+        pending = self._pending_waypoint_for_occupancy()
+        now = self._steady_now()
+        if pending is None or not self._waypoint_occupancy.confirmed(pending[0], now=now):
+            return False
+        key, _ = pending
+        occurrence = next(
+            item for item in self._chunk.checkpoint_occurrences if item[1:] == (key[2], key[1]))
+        replacement = bypass_checkpoint(
+            self._mission.prepared, self._chunk, occurrence,
+            robot_xy=(self._pose.x, self._pose.y), horizon_m=self._nav_goal_horizon_m)
+        if replacement is None or not self._bypass_hold.service_is_ready():
+            return False
+        self._goal_epoch += 1
+        self._goal_request_pending = False
+        self._waypoint_bypass = {
+            "key": key, "replacement": replacement, "stage": "cancel",
+            "original": (self._chunk, self._mission.target_index, self._mission.loop_iteration),
+            "future": self._cancel_goal.call_async(CancelNavGoal.Request()),
+            "deadline": now + float(self.get_parameter("nav_cancel_timeout_s").value),
+        }
+        return True
+
+    def _fail_waypoint_bypass(self, reason):
+        job = self._waypoint_bypass
+        self._waypoint_bypass = None
+        self._chunk, self._mission.target_index, self._mission.loop_iteration = job["original"]
+        self._target_offset = len(self._chunk.waypoints) - 1
+        self._prepare_checkpoint_tracker()
+        self._publish_paths()
+        self._pause("ROUTE_WAYPOINT_BYPASS_FAILED")
+        self._cancel_goal.call_async(CancelNavGoal.Request()).add_done_callback(self._log_failed_cancel)
+        self._event(DiagnosticStatus.ERROR, "ROUTE_BLOCKED_NEEDS_OPERATOR",
+                    "waypoint bypass requires operator intervention", reason=reason)
+
+    def _tick_waypoint_bypass(self):
+        job = self._waypoint_bypass
+        now = self._steady_now()
+        if now >= job["deadline"]:
+            self._fail_waypoint_bypass("WAYPOINT_BYPASS_TIMEOUT")
+            return
+        if job["stage"] == "validating" or not job["future"].done():
+            return
+        try:
+            reply = job["future"].result()
+            accepted = reply.ok if job["stage"] == "cancel" else reply.success
+        except Exception:
+            accepted = False
+        if not accepted:
+            self._fail_waypoint_bypass("WAYPOINT_BYPASS_REQUEST_REJECTED")
+            return
+        if job["stage"] == "cancel":
+            if not self._waypoint_occupancy.confirmed(job["key"], now=now):
+                self._fail_waypoint_bypass("WAYPOINT_OCCUPANCY_UNCONFIRMED")
+                return
+            job.update(stage="hold", future=self._bypass_hold.call_async(Trigger.Request()),
+                       deadline=now + 3.0)
+            return
+        self._chunk = job["replacement"]
+        self._mission.target_index = self._chunk.start
+        self._mission.loop_iteration = self._chunk.iteration
+        self._mission.chunk_id += 1
+        job.update(stage="validating", deadline=now + 20.0, hold_id=reply.message,
+                   dispatched_ns=self.get_clock().now().nanoseconds)
+        self._recovery.reset()
+        self._checkpoint_tracker_key = None
+        self._publish_paths()
+        self._send_chunk()
+
+    def _on_bypass_event(self, event):
+        if event.component != "nav_command_server" or event.code != "COLLISION_HOLD_RELEASED":
+            return
+        with self._lock:
+            job = self._waypoint_bypass
+            details = {item.key: item.value for item in event.details}
+            stamp = event.stamp.sec * 1_000_000_000 + event.stamp.nanosec
+            if (job is None or job["stage"] != "validating"
+                    or details.get("waypoint_hold_id") != job["hold_id"]
+                    or job["key"][0] != self._mission.mission_id
+                    or self._mission.phase != RoutePhase.ACTIVE or stamp < job["dispatched_ns"]):
+                return
+            self._waypoint_bypass = None
+            route_id, iteration, index = job["key"]
+            self._event(
+                DiagnosticStatus.WARN, "ROUTE_CHECKPOINT_SKIPPED", "route checkpoint occupied",
+                mission_id=route_id, parent_patrol_id=self._mission.parent_patrol_id,
+                loop_iteration=iteration, input_index=index,
+                next_input_index=self._chunk.waypoints[0].input_index, reason_code="WAYPOINT_OCCUPIED",
+            )
+
     def _tick_recovery(self) -> None:
         with self._lock:
             if self._mission.phase != RoutePhase.ACTIVE:
                 return
             health = self._path_health
             reason = "" if health is None else str(health.reason)
+            if getattr(self, "_waypoint_occupancy_enabled", False):
+                if self._waypoint_bypass is not None:
+                    self._tick_waypoint_bypass()
+                    return
+                if self._begin_waypoint_bypass(reason):
+                    return
             stopped_for_data = bool(health is not None
                                     and health.state == PathHealth.STOP_AND_WAIT)
             tf_fresh = not (stopped_for_data and "tf" in reason.lower())
@@ -1252,6 +1413,10 @@ class RouteExecutorNode(Node):
                         mission_id=self._mission.mission_id)
 
     def _pause(self, reason: str) -> None:
+        bypass = getattr(self, "_waypoint_bypass", None)
+        if bypass is not None:
+            self._chunk, self._mission.target_index, self._mission.loop_iteration = bypass["original"]
+            self._waypoint_bypass = None
         self._goal_request_pending = False
         self._recovery_checkpoint_reached = False
         if self._mission.phase == RoutePhase.ACTIVE:
