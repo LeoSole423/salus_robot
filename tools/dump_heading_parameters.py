@@ -19,6 +19,9 @@ NODES={
  'ekf_filter_node_global':'global-ekf-parameters.yaml',
  'map_gps_absolute_measurement':'gps-map-parameters.yaml'}
 
+if os.environ.get('HEADING_PROFILE') == 'clean':
+    del NODES['sim_drive_sensor_adapter']
+
 if os.environ.get('HEADING_NAVIGATION_PARAMETERS') == 'true':
  NODES.update(controller_server='nav-controller-parameters.yaml',
               planner_server='nav-planner-parameters.yaml')

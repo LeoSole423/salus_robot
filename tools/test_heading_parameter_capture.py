@@ -1,4 +1,5 @@
 """Exercise the actual Humble service capture without a simulator."""
+import os
 import subprocess
 import tempfile
 import threading
@@ -37,6 +38,17 @@ class ParameterCaptureTest(unittest.TestCase):
                     self.assertEqual(params['array_probe'],[1.,2.])
                     self.assertEqual(params['scalar_probe'],.3)
                     self.assertIsNone(params['unset_array'])
+            with tempfile.TemporaryDirectory() as directory:
+                clean = subprocess.run(
+                    ['python3', str(script), directory],
+                    env=dict(os.environ, HEADING_PROFILE='clean'),
+                    capture_output=True, text=True, timeout=100,
+                )
+                self.assertEqual(clean.returncode, 0, clean.stderr)
+                expected = set(names) - {'sim_drive_sensor_adapter'}
+                captured = {next(iter(yaml.safe_load(path.read_text())))
+                            for path in Path(directory).glob('*.yaml')}
+                self.assertEqual(captured, expected)
         finally:
             executor.shutdown();thread.join()
             for node in nodes:node.destroy_node()

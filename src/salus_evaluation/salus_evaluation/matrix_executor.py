@@ -500,7 +500,10 @@ def _run_trial_lifecycle(cell, *, matrix_path, trial_dir, startup_timeout_s,
                     check=False, env=environment, timeout_s=240.,
                 )
                 if (trial_dir / "summary.json").exists():
-                    parameter_env = dict(environment, HEADING_NAVIGATION_PARAMETERS="true")
+                    parameter_env = dict(
+                        environment, HEADING_NAVIGATION_PARAMETERS="true",
+                        HEADING_PROFILE=cell.sim_sensor_profile,
+                    )
                     capture = _run(
                         ["python3", "/ros2_ws/tools/dump_heading_parameters.py", str(trial_dir)],
                         check=False, capture=True, env=parameter_env,
