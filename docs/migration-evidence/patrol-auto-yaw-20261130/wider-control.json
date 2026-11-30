@@ -1,0 +1,110 @@
+[
+  {
+    "trial": "r3_1",
+    "outcome": "two_checkpoints",
+    "readback": {
+      "GridBased.minimum_turning_radius": 3.0,
+      "FollowPath.desired_linear_vel": 1.6,
+      "route_execution_mode": "adaptive_dense"
+    },
+    "checkpoints": 2,
+    "max_displacement_m": 12.171,
+    "observed_poses": 688,
+    "poses_outside_synthetic_corridor": 234,
+    "plan_count": 2,
+    "dispatches": [
+      {
+        "input_indices": [
+          4,
+          0,
+          1,
+          2
+        ],
+        "yaws_deg": [
+          54.175526087288034,
+          89.9999649036124,
+          138.15474285919137,
+          -131.84520702688323
+        ],
+        "poses_xy": [
+          [
+            6.004088888410479,
+            5.974800662137568
+          ],
+          [
+            6.004092487681191,
+            11.949603006243706
+          ],
+          [
+            6.00409744825447,
+            19.916006054729223
+          ],
+          [
+            -12.00819129444426,
+            17.92440104857087
+          ]
+        ],
+        "robot_xy": [
+          1.2046269449523735e-94,
+          -1.0244152575335214e-64
+        ]
+      }
+    ],
+    "guard_reasons": {}
+  },
+  {
+    "trial": "r4_1",
+    "outcome": "two_checkpoints",
+    "readback": {
+      "GridBased.minimum_turning_radius": 4.0,
+      "FollowPath.desired_linear_vel": 1.6,
+      "route_execution_mode": "adaptive_dense"
+    },
+    "checkpoints": 2,
+    "max_displacement_m": 11.999,
+    "observed_poses": 724,
+    "poses_outside_synthetic_corridor": 198,
+    "plan_count": 4,
+    "dispatches": [
+      {
+        "input_indices": [
+          4,
+          0,
+          1,
+          2
+        ],
+        "yaws_deg": [
+          54.175526087288034,
+          89.9999649036124,
+          138.15474285919137,
+          -131.84520702688323
+        ],
+        "poses_xy": [
+          [
+            6.004088888410479,
+            5.974800662137568
+          ],
+          [
+            6.004092487681191,
+            11.949603006243706
+          ],
+          [
+            6.00409744825447,
+            19.916006054729223
+          ],
+          [
+            -12.00819129444426,
+            17.92440104857087
+          ]
+        ],
+        "robot_xy": [
+          5.959309941197063e-95,
+          -5.786186876677232e-65
+        ]
+      }
+    ],
+    "guard_reasons": {
+      "maneuver:WAITING_REPLAN:PLANNER_LOOP": 13
+    }
+  }
+]

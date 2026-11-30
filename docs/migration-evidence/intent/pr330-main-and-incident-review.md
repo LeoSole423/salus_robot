@@ -219,3 +219,10 @@ Se mantienen los requisitos de llegada y los guards del perfil vigente.
 El selector R3 queda disponible para experimentación. El resultado actual
 deja pendiente una estrategia de ejecución que conserve el rumbo y el
 margen lateral en los dos sentidos, antes de trasladar el perfil al real.
+
+## Repetición por la entrada normal de patrulla
+
+La [prueba con rumbo automático](../patrol-auto-yaw-20261130/README.md)
+reemplaza la secuencia de ángulos explícitos como referencia para el
+arranque de patrulla. El caso cercano se bloqueó con R4 y R3 en ambos
+sentidos, con rumbo inicial calculado por SALUS.

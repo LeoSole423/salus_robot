@@ -1,0 +1,66 @@
+[
+  {
+    "trial": "r3_-1",
+    "outcome": "preparation_rejected:no_forward_segment",
+    "readback": {
+      "GridBased.minimum_turning_radius": 3.0,
+      "FollowPath.desired_linear_vel": 1.6,
+      "route_execution_mode": "adaptive_dense"
+    },
+    "checkpoints": 0,
+    "max_displacement_m": 0.0,
+    "observed_poses": 278,
+    "poses_outside_synthetic_corridor": 0,
+    "plan_count": 0,
+    "dispatches": [],
+    "guard_reasons": {}
+  },
+  {
+    "trial": "r3_1",
+    "outcome": "preparation_rejected:no_forward_segment",
+    "readback": {
+      "GridBased.minimum_turning_radius": 3.0,
+      "FollowPath.desired_linear_vel": 1.6,
+      "route_execution_mode": "adaptive_dense"
+    },
+    "checkpoints": 0,
+    "max_displacement_m": 0.0,
+    "observed_poses": 232,
+    "poses_outside_synthetic_corridor": 0,
+    "plan_count": 0,
+    "dispatches": [],
+    "guard_reasons": {}
+  },
+  {
+    "trial": "r4_-1",
+    "outcome": "timeout",
+    "readback": {
+      "GridBased.minimum_turning_radius": 4.0,
+      "FollowPath.desired_linear_vel": 1.6,
+      "route_execution_mode": "adaptive_dense"
+    },
+    "checkpoints": 0,
+    "max_displacement_m": 0.0,
+    "observed_poses": 3328,
+    "poses_outside_synthetic_corridor": 0,
+    "plan_count": 0,
+    "dispatches": [],
+    "guard_reasons": {}
+  },
+  {
+    "trial": "r4_1",
+    "outcome": "timeout",
+    "readback": {
+      "GridBased.minimum_turning_radius": 4.0,
+      "FollowPath.desired_linear_vel": 1.6,
+      "route_execution_mode": "adaptive_dense"
+    },
+    "checkpoints": 0,
+    "max_displacement_m": 0.0,
+    "observed_poses": 3333,
+    "poses_outside_synthetic_corridor": 0,
+    "plan_count": 0,
+    "dispatches": [],
+    "guard_reasons": {}
+  }
+]
