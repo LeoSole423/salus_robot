@@ -265,6 +265,9 @@ def generate_launch_description() -> LaunchDescription:
                 description="SOC fallback consumed by structured patrol.",
             ),
             DeclareLaunchArgument(
+                "patrol_turn_profile", default_value="standard", choices=["standard", "r3"],
+            ),
+            DeclareLaunchArgument(
                 "nav2_params_file",
                 default_value=str(
                     Path(get_package_share_directory("salus_navigation"))
@@ -385,7 +388,8 @@ def generate_launch_description() -> LaunchDescription:
                 "salus_navigation",
                 "navigation_core_sim.launch.py",
                 {"use_sim_time": use_sim_time, "use_keepout": use_keepout,
-                 "nav2_params_file": nav2_params_file},
+                 "nav2_params_file": nav2_params_file,
+                 "patrol_turn_profile": LaunchConfiguration("patrol_turn_profile")},
                 condition=IfCondition(PythonExpression([
                     "'", launch_navigation, "'.lower() == 'true' and ",
                     obstacle_detection_enabled,
@@ -399,6 +403,7 @@ def generate_launch_description() -> LaunchDescription:
                     "use_keepout": use_keepout,
                     "obstacle_detection_required": "false",
                     "nav2_params_file": nav2_no_obstacles_params_file,
+                    "patrol_turn_profile": LaunchConfiguration("patrol_turn_profile"),
                 },
                 condition=IfCondition(PythonExpression([
                     "'", launch_navigation, "'.lower() == 'true' and ",

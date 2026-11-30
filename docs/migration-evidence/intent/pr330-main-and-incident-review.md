@@ -181,3 +181,41 @@ Las matrices de control y los ensayos interrumpidos se conservan en
 con referencia de pose física. La matriz inicial basada en odometría cruda y
 la repetición amplia interrumpida por contención de recursos quedan como
 diagnóstico de ejecución.
+
+## Selector de patrulla R3 en simulación
+
+`sim_operational.launch.py` e `integration_sim.launch.py` exponen
+`patrol_turn_profile:=r3`. Ambos perfiles de detección de obstáculos
+propagan la selección. `standard` mantiene el archivo de configuración
+recibido. `r3` sobrescribe únicamente el radio de Smac al iniciar Nav2.
+El lanzamiento gráfico con detección de obstáculos confirmó 3,0 m mediante
+lectura del parámetro efectivo. Gazebo servidor y el cliente gráfico se
+ejecutaron por separado tras observar un bloqueo en el lanzamiento conjunto.
+
+Con detección de obstáculos y desde reposo, la ruta (3,3) → (3,8), con
+rumbo objetivo de 90° en ambos puntos, terminó en `PLANNER_LOOP` y quedó
+detenida. La trayectoria publicada del primer intento se alejaba hasta
+cerca de x=9 m antes de volver al waypoint. Un radio aceptado por el
+planificador y una ruta adecuada para patrulla son dos criterios distintos.
+
+La reproducción de los giros individuales con el selector y pose de Gazebo
+confirmó la llegada izquierda y el fallo de tolerancia estimada a derecha.
+La referencia física terminó a 2,03 m y 2,42 m respectivamente, con errores
+de rumbo de 45,9° y 55,1°. El `PositionGoalChecker` vigente acepta llegada
+por posición. Por ello el resultado de Nav2 por sí solo no acredita la
+orientación pedida.
+
+En el replay offline de la secuencia de dos metas, cambiar la resolución
+del mapa de 0,25 a 0,10 m no resolvió los rulos en ambos sentidos. La
+prueba deja el radio del caso experimental en 3 m y descarta ese cambio
+aislado de resolución como solución general a la secuencia.
+
+Como diagnóstico se ensayó `SimpleGoalChecker` con 0,5 m y 10° en un
+archivo experimental. Ambos sentidos se acercaron más a la meta (1,32 m
+y 1,03 m en la referencia física), pero quedaron detenidos por
+`PLANNER_U_TURN` tras el replan. Ese cambio no integra el perfil R3.
+
+Se mantienen los requisitos de llegada y los guards del perfil vigente.
+El selector R3 queda disponible para experimentación. El resultado actual
+deja pendiente una estrategia de ejecución que conserve el rumbo y el
+margen lateral en los dos sentidos, antes de trasladar el perfil al real.

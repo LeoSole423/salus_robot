@@ -65,6 +65,9 @@ def test_integrated_simulation_composes_all_migrated_subsystems() -> None:
     assert "nav2_core_no_obstacles_sim.yaml" in contents
     assert '"nav2_no_obstacles_params_file"' in contents
     assert '"nav2_params_file": nav2_no_obstacles_params_file' in contents
+    assert contents.count(
+        '"patrol_turn_profile": LaunchConfiguration("patrol_turn_profile")'
+    ) == 2
     assert '"scan_preview_enabled": obstacle_detection_enabled' in contents
     assert '"heading_odometry_topic": "/odometry/global"' in contents
     assert "odometry_backend" in contents

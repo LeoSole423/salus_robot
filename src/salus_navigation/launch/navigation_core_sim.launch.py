@@ -4,7 +4,7 @@ from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
+from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
@@ -38,14 +38,28 @@ def generate_launch_description() -> LaunchDescription:
             description="Explicit Nav2 parameter file for repeatable evaluation profiles.",
         ),
     ]
-    actions.extend(
-        Node(package=package, executable=executable, name=name, output="screen", parameters=params,
-             remappings=remappings + (
-                 [("goal_pose", "/nav2/internal_goal_pose")]
-                 if name == "bt_navigator" else []
-             ))
-        for package, executable, name in nodes
-    )
+    def launch_nav2_nodes(context):
+        tight_turns = LaunchConfiguration("patrol_turn_profile").perform(context) == "r3"
+        return [
+            Node(
+                package=package, executable=executable, name=name, output="screen",
+                parameters=params + (
+                    [{"GridBased.minimum_turning_radius": 3.0}]
+                    if name == "planner_server" and tight_turns else []
+                ),
+                remappings=remappings + (
+                    [("goal_pose", "/nav2/internal_goal_pose")]
+                    if name == "bt_navigator" else []
+                ),
+            )
+            for package, executable, name in nodes
+        ]
+
+    actions.append(DeclareLaunchArgument(
+        "patrol_turn_profile", default_value="standard", choices=["standard", "r3"],
+        description="Simulation only: override the GridBased planning radius to 3 m with r3.",
+    ))
+    actions.append(OpaqueFunction(function=launch_nav2_nodes))
     actions.append(Node(
         package="salus_navigation", executable="nav_observer", name="nav_observer",
         output="screen", parameters=[{"use_sim_time": ParameterValue(use_sim_time, value_type=bool)}],

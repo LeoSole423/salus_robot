@@ -27,6 +27,9 @@ def generate_launch_description() -> LaunchDescription:
 
     return LaunchDescription([
         DeclareLaunchArgument("use_sim_time", default_value="true"),
+        DeclareLaunchArgument(
+            "patrol_turn_profile", default_value="standard", choices=["standard", "r3"],
+        ),
         DeclareLaunchArgument("incident_recording", default_value="false"),
         DeclareLaunchArgument("incident_costmap_max_hz", default_value="0.5"),
         DeclareLaunchArgument("recordings_config", default_value=""),
@@ -119,6 +122,7 @@ def generate_launch_description() -> LaunchDescription:
             PythonLaunchDescriptionSource(str(integration)),
             launch_arguments={
                 "use_sim_time": LaunchConfiguration("use_sim_time"),
+                "patrol_turn_profile": LaunchConfiguration("patrol_turn_profile"),
                 "vehicle_io_profile": LaunchConfiguration("vehicle_io_profile"),
                 "compare_legacy_odometry": LaunchConfiguration("compare_legacy_odometry"),
                 "command_input_mode": LaunchConfiguration("command_input_mode"),
