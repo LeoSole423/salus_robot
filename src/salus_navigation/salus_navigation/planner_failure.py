@@ -38,6 +38,8 @@ def operator_block_reason(code: str) -> str:
         return "Nav2 propuso un camino con margen insuficiente para el rover."
     if code == "candidate_invalid:path_collision":
         return "El camino candidato intersecta un obstáculo en el costmap."
+    if code == "NAV_GOAL_REQUEST_TIMEOUT":
+        return "La solicitud de reintento venció. Revisá el estado del rover antes de iniciar otra misión."
     if code == "PATH_INPUTS_UNAVAILABLE":
         return "No se puede comprobar la frescura de TF y del costmap."
     if code == "NO_VALID_PATH":

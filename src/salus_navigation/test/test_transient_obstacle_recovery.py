@@ -170,3 +170,41 @@ def test_retry_aborted_with_stale_costmap_returns_to_data_wait(rover):
     tick(rover, 2.5)
     assert rover._recovery.snapshot(2.5).attempt == 1
     assert rover._set_goal.call_async.call_count == 2
+
+
+def test_unanswered_retry_brakes_and_requires_operator(rover):
+    start_recovery(rover)
+    tick(rover, 1.2)
+    epoch = rover._goal_epoch
+    tick(rover, 100.0)
+    decision = rover._recovery.snapshot(100.0)
+    assert (decision.state.value, decision.reason, decision.attempt) == (
+        "NEEDS_OPERATOR", "NAV_GOAL_REQUEST_TIMEOUT", 1,
+    )
+    rover._cancel_goal.call_async.assert_called_once()
+    rover._set_goal.remove_pending_request.assert_called_once_with(rover._set_goal.call_async.return_value)
+    assert rover._brake.call_async.call_args.args[0].brake_pct == 100
+
+    delayed = Future()
+    delayed.set_result(SetNavGoalLL.Response(ok=True, goal_event_id=2))
+    rover._on_goal_request(delayed, epoch)
+    rover._on_path_health(path_health(rover, "path_healthy", healthy=True))
+    tick(rover, 101.0)
+    assert rover._recovery.snapshot(101.0).state.value == "NEEDS_OPERATOR"
+    rover._set_goal.call_async.assert_called_once()
+
+
+def test_reply_after_deadline_cannot_win_race_with_timer(rover):
+    start_recovery(rover)
+    tick(rover, 1.2)
+    request = rover._set_goal.call_async.call_args.args[0]
+    assert request.dispatch_deadline_steady_ns > 0
+
+    rover._steady_now.return_value = 100.0
+    accept_request(rover, 2)
+
+    decision = rover._recovery.snapshot(100.0)
+    assert decision.state.value == "NEEDS_OPERATOR"
+    assert decision.reason == "NAV_GOAL_REQUEST_TIMEOUT"
+    assert rover._goal_result_event_floor < 2
+    rover._cancel_goal.call_async.assert_called_once()

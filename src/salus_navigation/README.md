@@ -143,6 +143,12 @@ autoridad de velocidad.
   Si los rechazos agotan el presupuesto, el ejecutor publica `NEEDS_OPERATOR`.
   El historial operativo conserva las transiciones, el motivo y el número de
   intento de la patrulla o ruta correspondiente.
+- `retry_goal_request_timeout_s` (`float`, default 15,0 s, finito y
+  mayor que cero) limita la espera monotónica de la respuesta al reintento.
+  Al vencer, el ejecutor solicita cancelación y freno y publica
+  `NEEDS_OPERATOR` con motivo `NAV_GOAL_REQUEST_TIMEOUT`.
+  El servidor rechaza todo despacho que haya vencido. Ver
+  [ADR 0018](../../docs/decisions/0018-route-retry-goal-dispatch-deadline.md).
 - En simulación, `max_distance_m` (`float`, default de política 12,0 m,
   finito y mayor que `near_horizon_m`) se fija a 18,0 m. El costmap global
   marca `/scan_clean` hasta 19,0 m (el scan llega a 20,0 m). Esto da margen

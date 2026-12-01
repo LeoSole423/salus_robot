@@ -133,6 +133,9 @@ class RouteExecutorNode(Node):
         self._waypoint_occupancy_enabled = bool(
             self.declare_parameter("experimental_waypoint_occupancy_evidence", False).value)
         self.declare_parameter("blocked_retry_wait_s", 5.0)
+        self._retry_goal_timeout_s = float(self.declare_parameter("retry_goal_request_timeout_s", 15.0).value)
+        if not isfinite(self._retry_goal_timeout_s) or self._retry_goal_timeout_s <= 0.0:
+            raise ValueError("retry_goal_request_timeout_s must be finite and positive")
         self.declare_parameter("blocked_retry_max_attempts", 3)
         self.declare_parameter("blocked_retry_reanchor_tolerance_m", 8.0)
         self.declare_parameter("route_segment_start_tolerance_m", 5.0)
@@ -165,6 +168,8 @@ class RouteExecutorNode(Node):
         self._candidate_rejection = ""
         self._path_inputs = None
         self._candidate_retry_at_ns = None
+        self._candidate_goal_deadline_s = None
+        self._candidate_goal_future = None
         self._collision_stop = False
         self._nav_failure_code = ""
         self._recovery = BlockedRecoveryPolicy(
@@ -828,6 +833,8 @@ class RouteExecutorNode(Node):
             reason = "" if health is None else str(health.reason)
             now = self._steady_now()
             if self._candidate_retry_at_ns is not None:
+                if self._check_candidate_goal_timeout(now):
+                    return
                 if reason.startswith("maneuver:NEEDS_OPERATOR:"):
                     self._candidate_retry_at_ns = None
                 else:
@@ -895,6 +902,23 @@ class RouteExecutorNode(Node):
                 self._stop_for_recovery(decision)
             elif decision.action == RecoveryAction.BEGIN_RETRY:
                 self._begin_recovery_retry(decision)
+
+    def _check_candidate_goal_timeout(self, now: float) -> bool:
+        deadline = self._candidate_goal_deadline_s
+        if not self._goal_request_pending or deadline is None or now < deadline:
+            return False
+        self._candidate_retry_at_ns = None
+        self._candidate_goal_deadline_s = None
+        decision = self._recovery.finish_retry(
+            now_s=now, accepted=False, reason="NAV_GOAL_REQUEST_TIMEOUT", require_operator=True,
+        )
+        # The server may already have forwarded the request before its reply
+        # was lost. Stop and cancel without issuing a competing replacement.
+        self._stop_for_recovery(decision)
+        future, self._candidate_goal_future = self._candidate_goal_future, None
+        if future is not None:
+            self._set_goal.remove_pending_request(future)
+        return True
 
     def _log_recovery_data_wait(self, decision) -> None:
         self._event(DiagnosticStatus.WARN, "ROUTE_BLOCKED_WAITING_DATA",
@@ -1009,6 +1033,7 @@ class RouteExecutorNode(Node):
     def _finish_recovery(self, accepted: bool, reason: str = "") -> None:
         self._recovery_clears = None
         self._candidate_retry_at_ns = None
+        self._candidate_goal_deadline_s = None
         decision = self._recovery.finish_retry(
             now_s=self._steady_now(), accepted=accepted, reason=reason)
         if accepted:
@@ -1211,13 +1236,22 @@ class RouteExecutorNode(Node):
         self._goal_epoch += 1
         epoch = self._goal_epoch
         self._goal_request_pending = True
+        self._candidate_goal_deadline_s = None
+        if require_validated_path:
+            self._candidate_goal_deadline_s = self._steady_now() + self._retry_goal_timeout_s
+            request.dispatch_deadline_steady_ns = int(self._candidate_goal_deadline_s * 1e9)
         future = self._set_goal.call_async(request)
+        self._candidate_goal_future = future if require_validated_path else None
         future.add_done_callback(lambda done: self._on_goal_request(done, epoch))
 
     def _on_goal_request(self, future, epoch: int) -> None:
         with self._lock:
             if epoch != self._goal_epoch or self._mission.phase != RoutePhase.ACTIVE:
                 return
+            if self._check_candidate_goal_timeout(self._steady_now()):
+                return
+            self._candidate_goal_deadline_s = None
+            self._candidate_goal_future = None
             try:
                 result = future.result()
                 if result is None or not result.ok:

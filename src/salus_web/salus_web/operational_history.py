@@ -28,7 +28,8 @@ PUBLIC_DETAILS = {"enabled", "phase", "route_status", "loop_index", "exit_index"
 STATE_EVENTS = {"SAFETY_SCAN_STALE", "PATH_STOP_AND_WAIT", "PATH_HEALTH_STOP"}
 ROUTE_BLOCK_REASONS = {"PLANNER_U_TURN", "PLANNER_LOOP", "MANEUVER_GEOMETRY_INVALID",
                        "NO_VALID_PATH", "NAV_ABORTED", "TF_STALE", "COSTMAP_STALE",
-                       "PATH_INPUTS_UNAVAILABLE", "candidate_invalid:clearance_degraded",
+                       "PATH_INPUTS_UNAVAILABLE", "NAV_GOAL_REQUEST_TIMEOUT",
+                       "candidate_invalid:clearance_degraded",
                        "candidate_invalid:path_collision"}
 
 

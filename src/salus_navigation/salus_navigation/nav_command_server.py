@@ -638,6 +638,10 @@ class NavCommandServer(Node):
         return waypoints[0], ""
 
     def _on_set_goal(self, request: SetNavGoalLL.Request, response: SetNavGoalLL.Response) -> SetNavGoalLL.Response:
+        deadline = request.dispatch_deadline_steady_ns
+        if deadline and time.monotonic_ns() >= deadline:
+            response.error = "navigation goal dispatch deadline expired"
+            return response
         waypoints, error = self._waypoints(request)
         with self._lock:
             manual = self._arbiter.manual_enabled
@@ -664,6 +668,7 @@ class NavCommandServer(Node):
         response.error = self._request_map_goals(
             map_waypoints,
             suppress_success_brake=bool(request.suppress_success_brake),
+            dispatch_deadline_steady_ns=deadline,
         )
         response.ok = not response.error
         if response.error:
@@ -716,10 +721,12 @@ class NavCommandServer(Node):
         )
 
     def _request_map_goals(
-        self, waypoints, *, suppress_success_brake: bool,
+        self, waypoints, *, suppress_success_brake: bool, dispatch_deadline_steady_ns: int = 0,
     ) -> str:
         if not waypoints:
             return "at least one map waypoint is required"
+        if dispatch_deadline_steady_ns and time.monotonic_ns() >= dispatch_deadline_steady_ns:
+            return "navigation goal dispatch deadline expired"
         with self._lock:
             if self._arbiter.manual_enabled:
                 return "manual control enabled; disable manual mode to send goals"
@@ -778,8 +785,10 @@ class NavCommandServer(Node):
                 self._goal_terminal_event.set()
             return "path admission reset failed"
         poses = [self._map_pose(x_m, y_m, yaw_deg) for x_m, y_m, yaw_deg in waypoints]
-        self._send_map_goals(poses, epoch, client, action_name)
-        return ""
+        return self._send_map_goals(
+            poses, epoch, client, action_name,
+            dispatch_deadline_steady_ns=dispatch_deadline_steady_ns,
+        )
 
     def _convert_goal_to_map(self, primary_client, latitude: float, longitude: float):
         """Convert before acknowledging the service, including the legacy fallback."""
@@ -823,19 +832,29 @@ class NavCommandServer(Node):
         pose.pose.orientation.z, pose.pose.orientation.w = self._quaternion_from_yaw(yaw_deg)
         return pose
 
-    def _send_map_goals(self, poses, epoch: int, client, action_name: str) -> None:
+    def _send_map_goals(self, poses, epoch: int, client, action_name: str,
+                        *, dispatch_deadline_steady_ns: int = 0) -> str:
+        goal = self._action_goal(poses)
         with self._lock:
             if epoch != self._goal_epoch:
-                return
+                return "navigation goal superseded before dispatch"
+            error = ""
             if self._arbiter.manual_enabled:
+                error = "manual control enabled before goal dispatch"
+            elif (dispatch_deadline_steady_ns
+                  and time.monotonic_ns() >= dispatch_deadline_steady_ns):
+                error = "navigation goal dispatch deadline expired"
+            elif self._goal_cancel_requested:
+                error = "navigation goal cancelled before dispatch"
+            if error:
                 self._goal_pending = False
-                self._goal_result_text = "manual control enabled before goal dispatch"
+                self._goal_result_text = error
+                self._active_action = "none"
                 self._goal_terminal_event.set()
-                return
-        goal = self._action_goal(poses)
-        client.send_goal_async(goal).add_done_callback(
-            lambda done: self._on_goal_response(done, epoch, action_name)
-        )
+                return error
+            future = client.send_goal_async(goal)
+        future.add_done_callback(lambda done: self._on_goal_response(done, epoch, action_name))
+        return ""
 
     @staticmethod
     def _action_goal(poses):

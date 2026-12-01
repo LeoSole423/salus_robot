@@ -209,14 +209,14 @@ class BlockedRecoveryPolicy:
         return self._decision(now_s)
 
     def finish_retry(self, *, now_s: float, accepted: bool,
-                     reason: str = "") -> RecoveryDecision:
+                     reason: str = "", require_operator: bool = False) -> RecoveryDecision:
         if self.state != RecoveryState.RECOVERING:
             raise RuntimeError("retry result received while recovery is not active")
         if accepted:
             self.state, self.reason, self._retry_at = RecoveryState.CLEAR, "", None
             return self._decision(now_s, RecoveryAction.RESUME)
         self.reason = reason or self.reason or "RETRY_REJECTED"
-        if self.attempt >= self.max_attempts:
+        if require_operator or self.attempt >= self.max_attempts:
             self.state = RecoveryState.NEEDS_OPERATOR
         else:
             self.state = RecoveryState.WAITING_RETRY

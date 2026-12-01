@@ -584,6 +584,7 @@ components:
       - docs/migration-evidence/intent/route-executor.md
       - docs/migration-evidence/intent/issue-355-transient-obstacle.md
       - tools/smoke_transient_obstacle_sim.sh
+      - docs/decisions/0018-route-retry-goal-dispatch-deadline.md
       - docs/decisions/0011-route-automatic-yaw-policy.md
       - docs/migration-evidence/intent/scan-freshness-277-2026-10-14.md
       - docs/migration-evidence/scan-freshness-277-2026-10-14.md

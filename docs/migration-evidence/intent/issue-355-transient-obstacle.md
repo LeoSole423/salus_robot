@@ -46,3 +46,11 @@ llegada al waypoint tras el despeje o intervención según el escenario. En el
 caso stale entrega un costmap con un stamp vencido durante más que la espera
 normal de reintento. El fixture modela el rechazo por margen, sin reproducir
 la detección LiDAR de perros. Queda pendiente validar en el rover real.
+
+## Vencimiento de la solicitud
+
+La revisión previa al merge reprodujo una espera indefinida en
+`RECOVERING` ante una llamada a `SetNavGoalLL` sin respuesta. El ejecutor
+ahora pasa a `NEEDS_OPERATOR` y solicita freno y cancelación. Las pruebas
+comprueban la respuesta tardía antes y después de que se ejecute el timer,
+y el vencimiento antes de que el servidor despache una acción a Nav2.
