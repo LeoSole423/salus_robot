@@ -15,6 +15,10 @@
   `CameraPtzState`, `CameraFeatures` (más el `Trigger` estándar de zoom).
 - `PathHealth` es un contrato interno de runtime: explica si Nav2 conserva,
   recalcula o detiene temporalmente un path; no es una API de Cockpit.
+- `SetNavGoalLL.dispatch_deadline_steady_ns` limita el despacho de la
+  meta en el reloj monotónico compartido por los nodos del mismo host.
+  Cero conserva el comportamiento anterior. Ver
+  [ADR 0018](../../docs/decisions/0018-route-retry-goal-dispatch-deadline.md).
 - `SetRouteMissionLL.auto_yaw_policy` es aditivo: vacío conserva la política
   anterior de yaw automático; `route_tangent` usa la bisectriz en checkpoints
   interiores. Los yaws finitos proporcionados por el operador prevalecen.

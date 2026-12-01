@@ -12,6 +12,7 @@ from test_maneuver_guard import arc
 
 def node_fixture(monkeypatch):
     node = object.__new__(PathHealthNode)
+    node._awaiting_initial_path = False
     node._last_evidence = {}
     node._restart_evidence_enabled = False
     node._restart_after_ns = 0
@@ -142,3 +143,25 @@ def test_restart_validation_rejects_occupied_destination_beyond_initial_arc(monk
     request = ValidateCollisionRestart.Request(path_header=path.header, pose_count=2)
     request.blocked_at.sec = 9
     assert not node._on_validate_collision_restart(request, ValidateCollisionRestart.Response()).clear
+
+
+def test_empty_active_path_can_request_a_plan_without_releasing_initial_stop(monkeypatch):
+    node, published, _ = node_fixture(monkeypatch)
+    evaluate(node, (), EvaluatePathHealth.Request.RESET)
+    assert evaluate(node, ()).state == PathHealth.REPLAN
+    assert published[-1].state == PathHealth.STOP_AND_WAIT
+    candidate = ((0., 0.), (15., 0.))
+    assert evaluate(node, candidate, EvaluatePathHealth.Request.CANDIDATE).state == PathHealth.KEEP_PATH
+    assert published[-1].state == PathHealth.KEEP_PATH
+
+
+def test_input_freshness_expires_without_any_path_evaluation(monkeypatch):
+    node, published, clock = node_fixture(monkeypatch)
+    inputs = []
+    node._inputs_pub = NS(publish=inputs.append)
+    node._costmap_received_at = 0.0
+    node._publish_inputs()
+    clock[0] = 2.0
+    node._publish_inputs()
+    assert [item.reason for item in inputs] == ["inputs_fresh", "costmap_stale"]
+    assert not published

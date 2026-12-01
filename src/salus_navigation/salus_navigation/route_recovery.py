@@ -72,6 +72,7 @@ class RecoveryObservation:
     collision_stop: bool = False
     tf_fresh: bool = True
     costmap_fresh: bool = True
+    data_reason: str = ""
     progress_m: float | None = None
 
 
@@ -100,6 +101,16 @@ BLOCKING_FAILURE_CODES = frozenset({
 })
 
 
+def candidate_rejected(reason: str) -> bool:
+    return reason.startswith("candidate_invalid:") and not is_costmap_data_issue(reason)
+
+
+def is_costmap_data_issue(reason: str) -> bool:
+    return reason.removeprefix("candidate_invalid:") in {
+        "costmap_unavailable", "costmap_stale", "costmap_frame_mismatch",
+    }
+
+
 class BlockedRecoveryPolicy:
     """Classify observations and own the single retry budget for a mission."""
 
@@ -117,6 +128,7 @@ class BlockedRecoveryPolicy:
         self._pending_since: float | None = None
         self._retry_at: float | None = None
         self._resume_state = RecoveryState.CLEAR
+        self._resume_reason = ""
         self._maneuver_remaining_s = 0.0
 
     def observe(self, observation: RecoveryObservation) -> RecoveryDecision:
@@ -133,25 +145,33 @@ class BlockedRecoveryPolicy:
                 self.state = RecoveryState.NEEDS_OPERATOR
                 return self._decision(now, RecoveryAction.CANCEL_AND_BRAKE)
             self.state = RecoveryState.WAITING_DATA
-            self._resume_state = RecoveryState.CLEAR
+            self._resume_state, self._resume_reason = RecoveryState.CLEAR, ""
             return self._decision(now)
-        if not observation.tf_fresh or not observation.costmap_fresh:
-            reason = "TF_STALE" if not observation.tf_fresh else "COSTMAP_STALE"
+        # An in-flight retry owns its result until validation or a terminal
+        # Nav2 result. Data stops still apply inside the path guard.
+        if self.state == RecoveryState.RECOVERING:
+            return self._decision(now)
+        if observation.data_reason or not observation.tf_fresh or not observation.costmap_fresh:
+            reason = observation.data_reason or (
+                "TF_STALE" if not observation.tf_fresh else "COSTMAP_STALE"
+            )
             if self.state != RecoveryState.WAITING_DATA:
                 self._resume_state = self.state
+                self._resume_reason = self.reason
             self.state, self.reason = RecoveryState.WAITING_DATA, reason
             return self._decision(now)
 
         if self.state == RecoveryState.WAITING_DATA:
             resumed = self._resume_state
             self.state = resumed if resumed != RecoveryState.WAITING_DATA else RecoveryState.CLEAR
-            if self.state == RecoveryState.CLEAR:
-                self.reason = ""
+            self.reason = self._resume_reason
+            if self.state == RecoveryState.CLEAR and not self._blocking_reason(observation):
                 return self._decision(now, RecoveryAction.RESUME)
 
-        if self.state in (RecoveryState.NEEDS_OPERATOR, RecoveryState.RECOVERING):
-            return self._decision(now)
         if self.state == RecoveryState.WAITING_RETRY:
+            reason = self._blocking_reason(observation)
+            if candidate_rejected(reason):
+                self.reason = reason
             if self._retry_at is None or now < self._retry_at:
                 return self._decision(now)
             if self.attempt >= self.max_attempts:
@@ -179,15 +199,24 @@ class BlockedRecoveryPolicy:
         self._retry_at = now + self.retry_wait_s
         return self._decision(now, RecoveryAction.CANCEL_AND_BRAKE)
 
+    def defer_retry_for_data(self, *, now_s: float, reason: str) -> RecoveryDecision:
+        if self.state != RecoveryState.RECOVERING:
+            raise RuntimeError("cannot defer a retry that is not active")
+        self.attempt -= 1
+        self._resume_state, self._resume_reason = RecoveryState.WAITING_RETRY, self.reason
+        self.state, self.reason = RecoveryState.WAITING_DATA, reason
+        self._retry_at = now_s
+        return self._decision(now_s)
+
     def finish_retry(self, *, now_s: float, accepted: bool,
-                     reason: str = "") -> RecoveryDecision:
+                     reason: str = "", require_operator: bool = False) -> RecoveryDecision:
         if self.state != RecoveryState.RECOVERING:
             raise RuntimeError("retry result received while recovery is not active")
         if accepted:
             self.state, self.reason, self._retry_at = RecoveryState.CLEAR, "", None
             return self._decision(now_s, RecoveryAction.RESUME)
         self.reason = reason or self.reason or "RETRY_REJECTED"
-        if self.attempt >= self.max_attempts:
+        if require_operator or self.attempt >= self.max_attempts:
             self.state = RecoveryState.NEEDS_OPERATOR
         else:
             self.state = RecoveryState.WAITING_RETRY
@@ -211,6 +240,8 @@ class BlockedRecoveryPolicy:
     @staticmethod
     def _blocking_reason(observation: RecoveryObservation) -> str:
         code = str(observation.nav_failure_code or "")
+        if code and candidate_rejected(observation.path_reason):
+            return observation.path_reason
         if code in BLOCKING_FAILURE_CODES:
             return code
         if observation.collision_stop:

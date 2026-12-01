@@ -3,6 +3,7 @@ from concurrent.futures import Future as CompletedFuture
 from types import SimpleNamespace
 
 from action_msgs.msg import GoalStatus
+from geometry_msgs.msg import PoseStamped
 from rcl_interfaces.msg import Log
 
 from salus_interfaces.srv import GetNavState
@@ -148,9 +149,10 @@ def test_replacement_dispatches_only_after_previous_goal_is_terminal() -> None:
     server._goal_terminal_event.clear()
     dispatched = []
     server._map_pose = lambda x, y, yaw: (x, y, yaw)
-    server._send_map_goals = lambda poses, epoch, _client, action: dispatched.append(
-        (poses, epoch, action)
-    )
+    def record_dispatch(poses, epoch, _client, action, **_kwargs):
+        dispatched.append((poses, epoch, action))
+        return ""
+    server._send_map_goals = record_dispatch
 
     error = server._request_map_goal(
         4.0, -2.0, 15.0, suppress_success_brake=False
@@ -251,3 +253,31 @@ def test_waypoint_bypass_arms_active_brake_only_after_terminal_goal():
     assert server._collision_event.stamp.sec == 10
     assert commands[-1].brake_pct == 100
     assert commands[-1].source == CmdVelFinal.SOURCE_SAFETY
+
+
+def test_expired_geographic_request_rejected_before_conversion(monkeypatch):
+    from salus_interfaces.srv import SetNavGoalLL
+
+    monkeypatch.setattr("salus_navigation.nav_command_server.time.monotonic_ns", lambda: 10)
+    server = make_server()
+    reply = server._on_set_goal(
+        SetNavGoalLL.Request(dispatch_deadline_steady_ns=10), SetNavGoalLL.Response()
+    )
+    assert not reply.ok
+    assert reply.error == "navigation goal dispatch deadline expired"
+    assert not server._goal_active_locked()
+
+
+def test_deadline_expiring_during_path_reset_prevents_action_dispatch(monkeypatch):
+    ticks = iter((9, 10))
+    monkeypatch.setattr("salus_navigation.nav_command_server.time.monotonic_ns", lambda: next(ticks))
+    server = make_server()
+    server._map_pose = lambda *_args: PoseStamped()
+
+    error = server._request_map_goals(
+        [(4.0, -2.0, 15.0)], suppress_success_brake=False, dispatch_deadline_steady_ns=10
+    )
+
+    assert error == "navigation goal dispatch deadline expired"
+    assert not server._goal_active_locked()
+    assert server._goal_terminal_event.is_set()

@@ -301,6 +301,10 @@ class PathHealthNode(Node):
         self.create_timer(0.1, self._tick_maneuver_wait,
                           clock=Clock(clock_type=ClockType.STEADY_TIME))
         self._costmap = None
+        self._awaiting_initial_path = False
+        self._inputs_pub = self.create_publisher(PathHealth, "/path_health/inputs", 1)
+        self.create_timer(0.2, self._publish_inputs,
+                          clock=Clock(clock_type=ClockType.STEADY_TIME))
         self._last_evidence = {}
         self._restart_evidence_enabled = bool(
             self.declare_parameter("experimental_restart_evidence", False).value)
@@ -339,6 +343,7 @@ class PathHealthNode(Node):
     def _on_costmap(self, message):
         self._costmap_frame = message.header.frame_id
         self._costmap = costmap_view_from_message(message)
+        self._costmap_received_at = time.monotonic()
         self._costmap_received_ns = time.time_ns()
 
     def _on_restart_controller_event(self, message):
@@ -425,6 +430,35 @@ class PathHealthNode(Node):
             response.valid_until.sec, response.valid_until.nanosec = divmod(expiry_ns, 1_000_000_000)
         return response
 
+    def _lookup_robot(self, frame, now_s):
+        # BufferCore queries do not block the subscription executor.
+        transform = self._tf_buffer.lookup_transform_core(
+            frame, str(self.get_parameter("base_frame").value), rclpy.time.Time())
+        stamp = transform.header.stamp
+        age = now_s - stamp.sec - stamp.nanosec * 1.0e-9
+        if age > float(self.get_parameter("tf_timeout_s").value):
+            raise TransformException("transform_stale")
+        return transform.transform
+
+    def _publish_inputs(self):
+        now = self.get_clock().now()
+        now_s = now.nanoseconds * 1.0e-9
+        reason = "inputs_fresh"
+        if self._costmap is None:
+            reason = "costmap_unavailable"
+        elif max(now_s - self._costmap.stamp_s,
+                 time.monotonic() - self._costmap_received_at) > self._policy.costmap_timeout_s:
+            reason = "costmap_stale"
+        else:
+            try:
+                self._lookup_robot(self._costmap_frame, now_s)
+            except TransformException:
+                reason = "tf_unavailable"
+        self._inputs_pub.publish(PathHealth(
+            stamp=now.to_msg(), reason=reason,
+            state=PathHealth.KEEP_PATH if reason == "inputs_fresh" else PathHealth.STOP_AND_WAIT,
+        ))
+
     def _on_keepouts(self, message):
         self._keepout_revision = int(message.revision)
 
@@ -489,6 +523,7 @@ class PathHealthNode(Node):
     def _on_evaluate(self, request, response):
         if request.context == EvaluatePathHealth.Request.RESET:
             self._restart_candidate = None
+            self._awaiting_initial_path = True
             self._maneuver_wait.reset()
             self._maneuver_key = None
             self._maneuver_progress_m = 0.0
@@ -527,17 +562,8 @@ class PathHealthNode(Node):
             result = self._policy._result(PathHealth.STOP_AND_WAIT, "costmap_frame_mismatch", float("inf"), 0, 0, 0.0)
         else:
             try:
-                # Use the BufferCore query directly: it is non-blocking.  A
-                # service callback must never wait for TF subscription work on
-                # the same executor, otherwise Nav2 can time out its BT tick.
-                transform = self._tf_buffer.lookup_transform_core(
-                    path_frame, str(self.get_parameter("base_frame").value), rclpy.time.Time())
-                stamp = transform.header.stamp
-                age = max(0.0, now_s - stamp.sec - stamp.nanosec * 1.0e-9)
-                if age > float(self.get_parameter("tf_timeout_s").value):
-                    raise TransformException("transform_stale")
-                point = transform.transform.translation
-                rotation = transform.transform.rotation
+                transform = self._lookup_robot(path_frame, now_s)
+                point, rotation = transform.translation, transform.rotation
                 yaw = math.atan2(2 * (rotation.w * rotation.z + rotation.x * rotation.y),
                                  1 - 2 * (rotation.y ** 2 + rotation.z ** 2))
                 evaluated_pose = (point.x, point.y, yaw)
@@ -591,6 +617,13 @@ class PathHealthNode(Node):
                     and not maneuver.reason and decision.state == "WAITING_REPLAN"):
                 result = published
         message = PathHealth(); message.stamp = self.get_clock().now().to_msg(); message.state, message.reason = published.state, published.reason
+        if self._awaiting_initial_path:
+            if published.state == PathHealth.KEEP_PATH and published.checked_samples > 0:
+                self._awaiting_initial_path = False
+            elif published.state != PathHealth.STOP_AND_WAIT:
+                # The planner still sees REPLAN, but the command arbiter
+                # must retain the stop until a path has passed admission.
+                message.state, message.reason = PathHealth.STOP_AND_WAIT, "new_goal_pending_path"
         message.costmap_age_s, message.max_cost, message.checked_samples, message.cross_track_error_m = result.costmap_age_s, result.max_cost, result.checked_samples, result.cross_track_error_m
         message.wait_remaining_s = decision.remaining_s
         self._pub.publish(message)
