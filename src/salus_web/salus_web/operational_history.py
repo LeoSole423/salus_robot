@@ -27,7 +27,9 @@ PUBLIC_DETAILS = {"enabled", "phase", "route_status", "loop_index", "exit_index"
                   "gps_lat", "gps_lon", "gps_received_at", "gps_age_s", "gps_stamp_ns"}
 STATE_EVENTS = {"SAFETY_SCAN_STALE", "PATH_STOP_AND_WAIT", "PATH_HEALTH_STOP"}
 ROUTE_BLOCK_REASONS = {"PLANNER_U_TURN", "PLANNER_LOOP", "MANEUVER_GEOMETRY_INVALID",
-                       "NO_VALID_PATH", "NAV_ABORTED"}
+                       "NO_VALID_PATH", "NAV_ABORTED", "TF_STALE", "COSTMAP_STALE",
+                       "PATH_INPUTS_UNAVAILABLE", "candidate_invalid:clearance_degraded",
+                       "candidate_invalid:path_collision"}
 
 
 class OperationalHistory:
@@ -147,8 +149,14 @@ class OperationalHistory:
                     "fault" if severity >= 2 else
                     "patrol" if code.startswith(("PATROL_", "BATTERY_", "ROUTE_LOOP_")) or code == "RETURN_HOME_REQUESTED"
                     else "navigation")
-        if code.startswith("ROUTE_BLOCKED_") and details.get("reason") in ROUTE_BLOCK_REASONS:
-            details = {**details, "reason_code": details["reason"]}
+        if component == "route_executor" and code.startswith("ROUTE_BLOCKED_"):
+            route_id = details.get("mission_id")
+            details = {**details, "route_mission_id": route_id or ""}
+            if details.get("reason") in ROUTE_BLOCK_REASONS:
+                details["reason_code"] = details["reason"]
+            self.record(component, code, category, severity, details,
+                        mission_id=details.get("parent_patrol_id") or route_id)
+            return
         mission_id = details.get("mission_id") if component == "patrol_mission_coordinator" or code.startswith("ROUTE_LOOP_") else None
         self.record(component, code, category, severity, details, mission_id=mission_id)
 
@@ -227,6 +235,8 @@ class OperationalHistory:
             self._fail()
             return
         public_fields = PUBLIC_DETAILS
+        if component == "route_executor" and code.startswith("ROUTE_BLOCKED_"):
+            public_fields = public_fields | {"attempt", "attempts", "max_attempts"}
         if component == "incident_recorder" and code == "NAVIGATION_INCIDENT":
             public_fields = public_fields | {"id", "status", "trigger_ns"}
         safe_details = {key: str(value)[:100] for key, value in (details or {}).items()

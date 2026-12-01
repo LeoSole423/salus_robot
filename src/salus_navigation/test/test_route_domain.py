@@ -1051,7 +1051,8 @@ def test_recovery_reuses_credited_chunk_suffix_after_costmap_clear():
         get_parameter=lambda _name: SimpleNamespace(value=3.0),
         _event=lambda *args, **kwargs: events.append((args, kwargs)),
         _publish_paths=lambda: None,
-        _send_chunk=lambda: dispatched.append(fake._chunk),
+        _send_chunk=lambda **kwargs: dispatched.append(fake._chunk),
+        _dispatch_retry=lambda *args: RouteExecutorNode._dispatch_retry(fake, *args),
     )
     RouteExecutorNode._begin_recovery_retry(
         fake, SimpleNamespace(reason="NAV_ABORTED", attempt=1))

@@ -34,6 +34,12 @@ def operator_block_reason(code: str) -> str:
                 "Se agotó la espera de un camino alternativo. "
                 "La misión conserva sus puntos pendientes. Cancelá y volvé a iniciar "
                 "explícitamente después de revisar el recorrido.")
+    if code == "candidate_invalid:clearance_degraded":
+        return "Nav2 propuso un camino con margen insuficiente para el rover."
+    if code == "candidate_invalid:path_collision":
+        return "El camino candidato intersecta un obstáculo en el costmap."
+    if code == "PATH_INPUTS_UNAVAILABLE":
+        return "No se puede comprobar la frescura de TF y del costmap."
     if code == "NO_VALID_PATH":
         return ("No se encontró un camino seguro al siguiente punto. "
                 "Revisá los obstáculos o elegí otra ruta.")

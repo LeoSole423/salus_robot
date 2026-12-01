@@ -1,0 +1,172 @@
+"""Replay the terminal Nav2 result and path-health sequence from issue #355."""
+
+from concurrent.futures import Future
+from unittest.mock import Mock
+
+import pytest
+import rclpy
+from salus_interfaces.msg import NavTelemetry, PathHealth
+from salus_interfaces.srv import SetNavGoalLL
+
+from salus_navigation.route_executor_node import RouteExecutorNode
+from salus_navigation.route_model import PreparedRoute, RouteChunk, RouteMission, RoutePhase, RouteWaypoint
+from salus_navigation.route_recovery import BlockedRecoveryPolicy
+
+
+@pytest.fixture
+def rover():
+    rclpy.init()
+    node = RouteExecutorNode()
+    point = RouteWaypoint(-31.4, -64.2, 0.0, 0, map_x=20.0, map_y=0.0)
+    node._mission = RouteMission(
+        prepared=PreparedRoute((point,), False, 1, 0.0, 20.0, 1),
+        phase=RoutePhase.ACTIVE, mission_id="obstacle-replay",
+    )
+    node._chunk = RouteChunk((point,), 0, 1, 0)
+    node._recovery = BlockedRecoveryPolicy(persistence_s=0, retry_wait_s=1)
+    node._steady_now = Mock(return_value=0.0)
+    node._event = Mock()
+    node._cancel_goal = Mock()
+    node._brake = Mock()
+    node._set_goal = Mock()
+    try:
+        yield node
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
+
+
+def path_health(node, reason, *, healthy=False):
+    return PathHealth(
+        stamp=node.get_clock().now().to_msg(),
+        state=PathHealth.KEEP_PATH if healthy else PathHealth.STOP_AND_WAIT,
+        reason=reason,
+        checked_samples=10 if healthy else 0,
+    )
+
+
+def abort(node, event_id):
+    node._on_telemetry(NavTelemetry(
+        nav_result_text="aborted", nav_result_event_id=event_id,
+        failure_code="NAV_ABORTED",
+    ))
+
+
+def inputs(node, reason="inputs_fresh"):
+    node._on_path_inputs(path_health(node, reason, healthy=reason == "inputs_fresh"))
+
+
+def start_recovery(node):
+    node._on_path_health(path_health(node, "candidate_invalid:clearance_degraded"))
+    abort(node, 1)
+    for now in (0.0, 0.1):
+        tick(node, now)
+
+
+def tick(node, now, input_reason="inputs_fresh"):
+    node._steady_now.return_value = now
+    inputs(node, input_reason)
+    node._tick_recovery()
+
+
+def accept_request(node, event_floor):
+    response = Future()
+    response.set_result(SetNavGoalLL.Response(ok=True, goal_event_id=event_floor))
+    node._on_goal_request(response, node._goal_epoch)
+
+
+def test_obstacle_removed_after_first_retry(rover):
+    start_recovery(rover)
+    tick(rover, 1.2)
+    assert rover._recovery.snapshot(1.2).state.value == "RECOVERING"
+    assert rover._set_goal.call_async.call_count == 1
+
+    accept_request(rover, 2)
+    assert rover._recovery.snapshot(1.2).state.value == "RECOVERING"
+    rover._on_path_health(path_health(rover, "candidate_invalid:clearance_degraded"))
+    abort(rover, 3)
+    tick(rover, 2.4)
+    assert rover._set_goal.call_async.call_count == 2
+    requests = [call.args[0] for call in rover._set_goal.call_async.call_args_list]
+    assert list(requests[0].lats) == list(requests[1].lats) == [-31.4]
+    assert list(requests[0].lons) == list(requests[1].lons) == [-64.2]
+    assert rover._mission.target_index == 0
+
+    accept_request(rover, 4)
+    rover._on_path_health(path_health(rover, "path_healthy", healthy=True))
+    tick(rover, 2.5)
+    assert rover._recovery.snapshot(2.5).state.value == "CLEAR"
+    assert rover._mission.reached == 0
+    rover._cancel_goal.call_async.assert_not_called()
+
+
+@pytest.mark.parametrize("reason,expected", [
+    ("costmap_stale", "COSTMAP_STALE"),
+    ("tf_unavailable", "TF_STALE"),
+])
+def test_stale_inputs_wait_without_spending_a_retry(rover, reason, expected):
+    start_recovery(rover)
+    tick(rover, 1.2, reason)
+    tick(rover, 8.0, reason)
+    decision = rover._recovery.snapshot(8.0)
+    assert (decision.state.value, decision.reason, decision.attempt) == (
+        "WAITING_DATA", expected, 0,
+    )
+    rover._set_goal.call_async.assert_not_called()
+    assert any(call.args[1] == "ROUTE_BLOCKED_WAITING_DATA"
+               and call.kwargs["reason"] == expected for call in rover._event.call_args_list)
+
+    tick(rover, 8.2)
+    decision = rover._recovery.snapshot(8.2)
+    assert (decision.state.value, decision.reason, decision.attempt) == (
+        "RECOVERING", "candidate_invalid:clearance_degraded", 1,
+    )
+    rover._set_goal.call_async.assert_called_once()
+
+
+def test_missing_freshness_heartbeat_holds_retry(rover):
+    start_recovery(rover)
+    rover._steady_now.return_value = 2.0
+    rover._tick_recovery()
+    assert rover._recovery.snapshot(2.0).reason == "PATH_INPUTS_UNAVAILABLE"
+    rover._set_goal.call_async.assert_not_called()
+
+
+def test_persistent_obstacle_requires_operator_after_three_rejected_retries(rover):
+    start_recovery(rover)
+    for attempt in range(1, 4):
+        tick(rover, attempt * 1.2)
+        decision = rover._recovery.snapshot(attempt * 1.2)
+        assert (decision.state.value, decision.attempt) == ("RECOVERING", attempt)
+        accept_request(rover, 2 * attempt)
+        rover._on_path_health(path_health(rover, "candidate_invalid:clearance_degraded"))
+        abort(rover, 2 * attempt + 1)
+
+    tick(rover, 10.0)
+    decision = rover._recovery.snapshot(10.0)
+    assert (decision.state.value, decision.reason, decision.attempt) == (
+        "NEEDS_OPERATOR", "candidate_invalid:clearance_degraded", 3,
+    )
+    assert rover._set_goal.call_async.call_count == 3
+    assert rover._mission.target_index == rover._mission.reached == 0
+    assert any(call.args[1] == "ROUTE_BLOCKED_NEEDS_OPERATOR"
+               and call.kwargs["attempts"] == 3 for call in rover._event.call_args_list)
+
+
+def test_retry_aborted_with_stale_costmap_returns_to_data_wait(rover):
+    start_recovery(rover)
+    tick(rover, 1.2)
+    accept_request(rover, 2)
+    rover._on_path_health(path_health(rover, "candidate_invalid:costmap_stale"))
+    inputs(rover, "costmap_stale")
+    abort(rover, 3)
+    tick(rover, 2.4, "costmap_stale")
+
+    decision = rover._recovery.snapshot(2.4)
+    assert (decision.state.value, decision.reason, decision.attempt) == (
+        "WAITING_DATA", "COSTMAP_STALE", 0,
+    )
+    rover._set_goal.call_async.assert_called_once()
+    tick(rover, 2.5)
+    assert rover._recovery.snapshot(2.5).attempt == 1
+    assert rover._set_goal.call_async.call_count == 2

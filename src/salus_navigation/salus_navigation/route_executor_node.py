@@ -51,7 +51,8 @@ from .route_preparation import (
 from .route_progress import project
 from .route_recovery import (
     BlockedRecoveryPolicy, RecoveryAction, RecoveryObservation, RecoveryState,
-    checkpoint_within_tolerance, pending_checkpoint_suffix, profile_change_allowed,
+    candidate_rejected, checkpoint_within_tolerance, is_costmap_data_issue,
+    pending_checkpoint_suffix, profile_change_allowed,
 )
 from .route_state_machine import transition
 from .nav_command_server import diagnostic_level
@@ -161,6 +162,9 @@ class RouteExecutorNode(Node):
         self._action_future = None
         self._active_profile = "urban"
         self._path_health = None
+        self._candidate_rejection = ""
+        self._path_inputs = None
+        self._candidate_retry_at_ns = None
         self._collision_stop = False
         self._nav_failure_code = ""
         self._recovery = BlockedRecoveryPolicy(
@@ -231,6 +235,7 @@ class RouteExecutorNode(Node):
         self.create_subscription(Odometry, "/odometry/global", self._on_pose, 10)
         self.create_subscription(NavTelemetry, "/nav_command_server/telemetry", self._on_telemetry, 10)
         self.create_subscription(PathHealth, "/path_health", self._on_path_health, 10)
+        self.create_subscription(PathHealth, "/path_health/inputs", self._on_path_inputs, 1)
         if self._waypoint_occupancy_enabled:
             self._bypass_hold = self.create_client(
                 Trigger, "/nav_command_server/hold_for_waypoint_bypass")
@@ -614,6 +619,35 @@ class RouteExecutorNode(Node):
 
     def _on_path_health(self, message: PathHealth) -> None:
         self._path_health = message
+        if candidate_rejected(message.reason):
+            self._candidate_rejection = message.reason
+        elif message.state == PathHealth.KEEP_PATH:
+            self._candidate_rejection = ""
+
+    def _on_path_inputs(self, message: PathHealth) -> None:
+        self._path_inputs = (message.reason, self._steady_now())
+
+    def _path_inputs_reason(self, now: float) -> str:
+        inputs = self._path_inputs
+        if inputs is None or now - inputs[1] > 1.0:
+            return "PATH_INPUTS_UNAVAILABLE"
+        return inputs[0]
+
+    def _retry_data_block(self, now: float) -> str:
+        return {
+            "inputs_fresh": "",
+            "tf_unavailable": "TF_STALE",
+            "PATH_INPUTS_UNAVAILABLE": "PATH_INPUTS_UNAVAILABLE",
+        }.get(self._path_inputs_reason(now), "COSTMAP_STALE")
+
+    def _retry_path_validated(self, now: float) -> bool:
+        health = self._path_health
+        return (
+            health is not None and health.state == PathHealth.KEEP_PATH
+            and health.checked_samples > 0
+            and health.stamp.sec * 1_000_000_000 + health.stamp.nanosec > self._candidate_retry_at_ns
+            and self._path_inputs_reason(now) == "inputs_fresh"
+        )
 
     def _on_telemetry(self, message: NavTelemetry) -> None:
         with self._lock:
@@ -649,6 +683,24 @@ class RouteExecutorNode(Node):
                     and self._path_health is not None
                     and self._path_health.reason.startswith("maneuver:")):
                 return  # A terminal controller result cannot escape admission.
+            if self._candidate_retry_at_ns is not None:
+                if (self._path_health is not None
+                        and self._path_health.reason.startswith("maneuver:")):
+                    return  # The maneuver deadline remains authoritative.
+                now = self._steady_now()
+                if (message.nav_result_text == "succeeded"
+                        and self._retry_path_validated(now)):
+                    self._finish_recovery(True)
+                else:
+                    data_block = self._retry_data_block(now)
+                    if data_block and not self._candidate_rejection:
+                        self._candidate_retry_at_ns = None
+                        decision = self._recovery.defer_retry_for_data(now_s=now, reason=data_block)
+                        self._log_recovery_data_wait(decision)
+                    else:
+                        reason = self._candidate_rejection or self._recovery.snapshot(now).reason
+                        self._finish_recovery(False, reason)
+                    return
             if message.nav_result_text == "succeeded":
                 self._recovery.reset()
                 self._recovery_checkpoint_reached = False
@@ -774,20 +826,36 @@ class RouteExecutorNode(Node):
                 return
             health = self._path_health
             reason = "" if health is None else str(health.reason)
+            now = self._steady_now()
+            if self._candidate_retry_at_ns is not None:
+                if reason.startswith("maneuver:NEEDS_OPERATOR:"):
+                    self._candidate_retry_at_ns = None
+                else:
+                    if not self._goal_request_pending and self._retry_path_validated(now):
+                        self._finish_recovery(True)
+                    return
+            stopped = health is not None and health.state == PathHealth.STOP_AND_WAIT
+            tf_fresh = not (stopped and reason.startswith("tf_unavailable"))
+            costmap_fresh = not (stopped and is_costmap_data_issue(reason))
+            data_reason = ""
+            terminal_candidate = bool(self._nav_failure_code and self._candidate_rejection)
+            if terminal_candidate and not reason.startswith("maneuver:"):
+                reason = self._candidate_rejection
+            if terminal_candidate or self._recovery.state in (
+                    RecoveryState.WAITING_DATA, RecoveryState.WAITING_RETRY):
+                data_reason = self._retry_data_block(now)
+                tf_fresh = costmap_fresh = not data_reason
             if getattr(self, "_waypoint_occupancy_enabled", False):
                 if self._waypoint_bypass is not None:
                     self._tick_waypoint_bypass()
                     return
-                if self._begin_waypoint_bypass(reason):
+                if (not terminal_candidate
+                        and not candidate_rejected(self._recovery.snapshot(now).reason)
+                        and tf_fresh and costmap_fresh
+                        and self._begin_waypoint_bypass(reason)):
                     return
-            stopped_for_data = bool(health is not None
-                                    and health.state == PathHealth.STOP_AND_WAIT)
-            tf_fresh = not (stopped_for_data and "tf" in reason.lower())
-            # Every other STOP_AND_WAIT reason is still unavailable path data,
-            # even when its exact producer is not the costmap.
-            costmap_fresh = not (stopped_for_data and tf_fresh)
             observation = RecoveryObservation(
-                now_s=self._steady_now(),
+                now_s=now,
                 path_state=PathHealth.KEEP_PATH if health is None else int(health.state),
                 path_reason=reason,
                 path_wait_remaining_s=0.0 if health is None else health.wait_remaining_s,
@@ -795,10 +863,16 @@ class RouteExecutorNode(Node):
                 collision_stop=self._collision_stop,
                 tf_fresh=tf_fresh,
                 costmap_fresh=costmap_fresh,
+                data_reason=data_reason,
                 progress_m=(None if self._mission.progress.distance_to_target_m == float("inf")
                             else self._mission.progress.distance_to_target_m),
             )
+            previous = self._recovery.snapshot(now)
             decision = self._recovery.observe(observation)
+            if (decision.state == RecoveryState.WAITING_DATA
+                    and not reason.startswith("maneuver:")
+                    and (decision.state != previous.state or decision.reason != previous.reason)):
+                self._log_recovery_data_wait(decision)
             if (
                 not reason.startswith("maneuver:")
                 and decision.state != RecoveryState.CLEAR
@@ -817,10 +891,15 @@ class RouteExecutorNode(Node):
                 self._recovery_checkpoint_reached = True
             if self._recovery_clears is not None:
                 self._check_recovery_clears()
-        if decision.action == RecoveryAction.CANCEL_AND_BRAKE:
-            self._stop_for_recovery(decision)
-        elif decision.action == RecoveryAction.BEGIN_RETRY:
-            self._begin_recovery_retry(decision)
+            if decision.action == RecoveryAction.CANCEL_AND_BRAKE:
+                self._stop_for_recovery(decision)
+            elif decision.action == RecoveryAction.BEGIN_RETRY:
+                self._begin_recovery_retry(decision)
+
+    def _log_recovery_data_wait(self, decision) -> None:
+        self._event(DiagnosticStatus.WARN, "ROUTE_BLOCKED_WAITING_DATA",
+                    "route waiting for fresh planning data",
+                    reason=decision.reason, attempt=decision.attempt)
 
     def _stop_for_recovery(self, decision) -> None:
         with self._lock:
@@ -828,12 +907,18 @@ class RouteExecutorNode(Node):
             # service correlation state; a stale callback will then be ignored.
             self._goal_request_pending = False
             self._goal_epoch += 1
-            self._cancel_goal.call_async(
-                CancelNavGoal.Request()
-            ).add_done_callback(self._log_failed_cancel)
+            if not candidate_rejected(decision.reason):
+                self._cancel_goal.call_async(
+                    CancelNavGoal.Request()
+                ).add_done_callback(self._log_failed_cancel)
             self._brake.call_async(
                 BrakeNav.Request(duration_s=0.25, brake_pct=100)
             ).add_done_callback(self._log_failed_brake)
+        if decision.state == RecoveryState.NEEDS_OPERATOR:
+            self._event(DiagnosticStatus.ERROR, "ROUTE_BLOCKED_NEEDS_OPERATOR",
+                        "route requires operator intervention",
+                        reason=decision.reason, attempts=decision.attempt)
+            return
         self._event(DiagnosticStatus.WARN, "ROUTE_BLOCKED_WAITING",
                     "route blocked; waiting before retry",
                     reason=decision.reason, attempt=decision.attempt,
@@ -841,7 +926,8 @@ class RouteExecutorNode(Node):
 
     def _begin_recovery_retry(self, decision) -> None:
         with self._lock:
-            if self._recovery_checkpoint_reached:
+            replan_only = candidate_rejected(decision.reason)
+            if self._recovery_checkpoint_reached and not replan_only:
                 self._recovery_checkpoint_reached = False
                 self._nav_failure_code = ""
                 self._collision_stop = False
@@ -855,18 +941,19 @@ class RouteExecutorNode(Node):
                 if mission_id == self._mission.mission_id
             }
             pending = pending_checkpoint_suffix(original, credited)
-            if not all(client.service_is_ready() for client in self._clear_costmaps):
-                self._finish_recovery(False, "COSTMAP_CLEAR_TIMEOUT")
-                return
-            futures = [client.call_async(ClearEntireCostmap.Request())
-                       for client in self._clear_costmaps]
-            self._recovery_clears = {
-                "futures": futures,
-                "deadline": self._steady_now()
-                + float(self.get_parameter("costmap_clear_timeout_s").value),
-                "pending": pending,
-                "original_size": len(original.waypoints),
-            }
+            if not replan_only:
+                if not all(client.service_is_ready() for client in self._clear_costmaps):
+                    self._finish_recovery(False, "COSTMAP_CLEAR_TIMEOUT")
+                    return
+                futures = [client.call_async(ClearEntireCostmap.Request())
+                           for client in self._clear_costmaps]
+                self._recovery_clears = {
+                    "futures": futures,
+                    "deadline": self._steady_now()
+                    + float(self.get_parameter("costmap_clear_timeout_s").value),
+                    "pending": pending,
+                    "original_size": len(original.waypoints),
+                }
         self._event(DiagnosticStatus.WARN, "ROUTE_BLOCKED_RETRYING",
                     "retrying blocked route", reason=decision.reason,
                     attempt=decision.attempt,
@@ -888,6 +975,10 @@ class RouteExecutorNode(Node):
                                  if pending is not original and pending.waypoints != original.waypoints
                                  else "no_consecutive_credit"))
 
+        if replan_only:
+            # Preserve obstacle observations and the pending checkpoint.
+            self._dispatch_retry(pending, len(original.waypoints), require_validated_path=True)
+
     def _check_recovery_clears(self) -> None:
         job = self._recovery_clears
         if job is None:
@@ -900,22 +991,24 @@ class RouteExecutorNode(Node):
                 self._finish_recovery(False, f"COSTMAP_CLEAR_FAILED: {exc}")
                 return
             self._recovery_clears = None
-            self._chunk = job["pending"]
-            cut = job["original_size"] - len(self._chunk.waypoints)
-            route = self._mission.prepared
-            start = self._mission.target_index + cut
-            self._mission.target_index = (
-                start % len(route.waypoints) if route.loop else start
-            )
-            self._mission.loop_iteration = self._chunk.iteration
-            self._checkpoint_tracker_key = None
-            self._publish_paths()
-            self._send_chunk()
+            self._dispatch_retry(job["pending"], job["original_size"])
         elif self._steady_now() >= job["deadline"]:
             self._finish_recovery(False, "COSTMAP_CLEAR_TIMEOUT")
 
+    def _dispatch_retry(self, pending, original_size, *, require_validated_path=False):
+        self._chunk = pending
+        cut = original_size - len(pending.waypoints)
+        route = self._mission.prepared
+        start = self._mission.target_index + cut
+        self._mission.target_index = start % len(route.waypoints) if route.loop else start
+        self._mission.loop_iteration = pending.iteration
+        self._checkpoint_tracker_key = None
+        self._publish_paths()
+        self._send_chunk(require_validated_path=require_validated_path)
+
     def _finish_recovery(self, accepted: bool, reason: str = "") -> None:
         self._recovery_clears = None
+        self._candidate_retry_at_ns = None
         decision = self._recovery.finish_retry(
             now_s=self._steady_now(), accepted=accepted, reason=reason)
         if accepted:
@@ -1040,7 +1133,12 @@ class RouteExecutorNode(Node):
                     "route waypoint action failed", error=error,
                     waypoint_index=0 if execution is None else execution.waypoint_index)
 
-    def _send_chunk(self) -> None:
+    def _send_chunk(self, *, require_validated_path=False) -> None:
+        self._candidate_retry_at_ns = (
+            self.get_clock().now().nanoseconds if require_validated_path else None
+        )
+        self._nav_failure_code = ""
+        self._candidate_rejection = ""
         self._target_offset = len(self._chunk.waypoints) - 1
         self._prepare_checkpoint_tracker()
         self._recovery_checkpoint_reached = False
@@ -1128,12 +1226,17 @@ class RouteExecutorNode(Node):
                     )
                 self._goal_request_pending = False
                 self._goal_result_event_floor = int(result.goal_event_id)
-                if self._recovery.state == RecoveryState.RECOVERING:
+                if (self._recovery.state == RecoveryState.RECOVERING
+                        and self._candidate_retry_at_ns is None):
                     self._finish_recovery(True)
             except Exception as exc:
                 self._goal_request_pending = False
                 if self._recovery.state == RecoveryState.RECOVERING:
-                    self._finish_recovery(False, f"NAV_GOAL_REJECTED: {exc}")
+                    reason = f"NAV_GOAL_REJECTED: {exc}"
+                    if self._candidate_retry_at_ns is not None:
+                        self.get_logger().warning(reason)
+                        reason = self._recovery.snapshot(self._steady_now()).reason
+                    self._finish_recovery(False, reason)
                 else:
                     self._pause(f"NAV_GOAL_REJECTED: {exc}")
 
@@ -1434,6 +1537,9 @@ class RouteExecutorNode(Node):
         event.stamp = self.get_clock().now().to_msg()
         event.severity, event.component = diagnostic_level(severity), "route_executor"
         event.code, event.message, event.event_id = code, message, self._event_id
+        if code.startswith("ROUTE_BLOCKED_"):
+            details.update(mission_id=self._mission.mission_id,
+                           parent_patrol_id=self._mission.parent_patrol_id)
         event.details = [KeyValue(key=str(key), value=str(value))
                          for key, value in details.items()]
         self._events.publish(event)
