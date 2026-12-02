@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import threading
 import uuid
+from dataclasses import replace
 from math import atan2, cos, degrees, hypot, isfinite, radians, sin
 
 import rclpy
@@ -1069,9 +1070,25 @@ class RouteExecutorNode(Node):
             self._finish_recovery(False, "COSTMAP_CLEAR_TIMEOUT")
 
     def _dispatch_retry(self, pending, original_size, *, require_validated_path=False):
+        route = self._mission.prepared
+        if len(pending.waypoints) > 1 and not pending.waypoints[0].key and self._pose_sample_is_fresh():
+            # Resolve within this finite retry, never across its terminal.
+            retry_route = replace(route, waypoints=pending.waypoints, loop=False)
+            start = resolve_dispatch_start(
+                retry_route, 0,
+                robot_xy=(self._pose_sample.x, self._pose_sample.y),
+                reached_tolerance_m=float(
+                    self.get_parameter("waypoint_reached_tolerance_m").value
+                ),
+                synthetic_segment_tolerance_m=float(
+                    self.get_parameter("route_segment_start_tolerance_m").value
+                ),
+            )
+            self._last_dispatch_start = start
+            if start.index:
+                pending = replace(pending, waypoints=pending.waypoints[start.index:])
         self._chunk = pending
         cut = original_size - len(pending.waypoints)
-        route = self._mission.prepared
         start = self._mission.target_index + cut
         self._mission.target_index = start % len(route.waypoints) if route.loop else start
         self._mission.loop_iteration = pending.iteration
