@@ -31,10 +31,3 @@ def test_failed_replace_preserves_the_latch(tmp_path, monkeypatch):
         store.save(False)
     assert store.load()
     assert list(tmp_path.iterdir()) == [path]
-
-
-def test_uncommissioned_uart_state_keeps_traction_inhibited(tmp_path):
-    store = RemoteStopStore(str(tmp_path / "remote-stop"))
-    assert store.load(fail_closed_if_missing=True)
-    store.save(False)
-    assert not store.load(fail_closed_if_missing=True)

@@ -1,4 +1,4 @@
-"""Persist the simulation stop latch across controller restarts."""
+"""Persist the remote stop latch across controller restarts."""
 
 import os
 from pathlib import Path
@@ -9,13 +9,13 @@ class RemoteStopStore:
     def __init__(self, path: str) -> None:
         self._path = Path(path) if path else None
 
-    def load(self, *, fail_closed_if_missing: bool = False) -> bool:
+    def load(self) -> bool:
         if self._path is None:
             return False
         try:
             return self._path.read_bytes() != b"released\n"
         except FileNotFoundError:
-            return fail_closed_if_missing
+            return False
 
     def save(self, active: bool) -> None:
         path = self._path

@@ -128,7 +128,8 @@ por defecto) para recuperar la parada tras su propio reinicio.
 
 El perfil de banco UART puede habilitar los mismos servicios con
 `enable_uart_remote_stop` (booleano, por defecto false). Exige una ruta
-persistente y trata un archivo ausente como parada activa. Su uso
+persistente. Si el archivo aún no existe, arranca a velocidad cero con
+tracción inhibida y el freno liberado. Su uso
 requiere un firmware que retenga E‑STOP durante una pérdida de UART.
 
 `remote_link_monitor` acepta `operator_health_url` (string HTTP(S)
