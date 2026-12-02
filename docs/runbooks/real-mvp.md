@@ -170,3 +170,19 @@ no altera la velocidad, el límite de dirección ni el guard de maniobras.
 Para volver al perfil habitual, seleccionar `standard` en el entorno y
 reiniciar el runtime según el mismo procedimiento. La aceptación física del
 perfil R3 queda pendiente.
+
+Para actualizar un rover que ya usa este servicio, anotar el SHA publicado
+y el SHA activo antes de tocar el checkout. Verificar árbol limpio y
+preservar la configuración local, el estado persistente y los cachés de
+ambos SHA. Con el rover inmovilizado y la patrulla cancelada, avanzar el
+checkout por fast-forward al SHA aprobado y ejecutar
+`./tools/prepare_real_runtime.sh` como el usuario del servicio. El cambio
+de contrato de `SetNavGoalLL` requiere recompilar el workspace completo
+que consume esa interfaz.
+
+Para la primera puesta en servicio tras actualizar, conservar
+`SALUS_PATROL_TURN_PROFILE=standard` y verificar readiness con el
+procedimiento anterior. La prueba R3 es un arranque separado con el
+operador presente. Ante un fallo de readiness, detener el servicio,
+recuperar el SHA anterior con su runtime preparado y volver a verificar
+readiness antes de reanudar la operación.
