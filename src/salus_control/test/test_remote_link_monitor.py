@@ -16,6 +16,7 @@ def test_link_probe_requires_success_from_configured_endpoint(status, expected):
     opener.open.return_value = nullcontext(SimpleNamespace(status=status))
     assert reachable(opener, "https://operator.example/health") is expected
     request = opener.open.call_args.args[0]
+    assert request.get_header("User-agent") == "SALUS-Remote-Link/1.0"
     assert request.full_url == "https://operator.example/health"
     assert opener.open.call_args.kwargs["timeout"] == 2.0
 
