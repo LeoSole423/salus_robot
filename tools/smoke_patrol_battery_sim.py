@@ -340,11 +340,14 @@ def battery_phase_sequence(events):
             continue
         code = event.get("code")
         details = event.get("details", {})
-        if code == "PATROL_MISSION_STARTED" and details.get("phase") == "JOIN_LOOP":
+        if code == "PATROL_MISSION_STARTED" and details.get("phase") in ("DEPART_HOME", "JOIN_LOOP"):
             active = True
-            append("JOIN_LOOP")
+            if details.get("phase") == "JOIN_LOOP":
+                append("JOIN_LOOP")
         elif not active:
             continue
+        elif code == "PATROL_PHASE_DISPATCHED" and details.get("phase") == "JOIN_LOOP":
+            append("JOIN_LOOP")
         elif code == "PATROL_LOOP_JOINED":
             append("PATROL")
         elif code == "BATTERY_RETURN_LATCHED" and details.get("phase") == "EXIT_LOOP":
@@ -781,16 +784,48 @@ def main():
             "healthy guard delivered",
             lambda: node.guard_publications >= baseline_publications + 3,
             5.0, stimulate=stimulate)
+        # The diamond alone has no valid anchor from HOME. Record the
+        # expected refusal before exercising the configured departure.
+        request = patrol_request(node.odom[-1].pose.pose, home_at_origin=True)
+        rejected = runtime.call(
+            "set patrol without a HOME connector", node.set_patrol, request, timeout_s=8.0)
+        if not rejected.ok:
+            raise RuntimeError(f"invalid-entry fixture was not accepted: {rejected.error}")
+        runtime.wait(
+            "patrol paused without a valid anchor",
+            lambda: state_is("PAUSED") and any(
+                event.code == "ROUTE_ANCHOR_REJECTED"
+                and any(item.key == "reason" and item.value == "no_near_segment"
+                        for item in event.details) for event in node.events),
+            15.0, stimulate=stimulate)
+        cancelled = runtime.call(
+            "cancel rejected patrol", node.cancel, CancelPatrolMission.Request(), timeout_s=8.0)
+        if not cancelled.ok:
+            raise RuntimeError(f"rejected patrol cancellation failed: {cancelled.error}")
+
+        event_start = len(node.events)
         node.begin_plan_topology_capture()
+        request.depart_lats = [(request.home_lat + request.loop_lats[0]) / 2]
+        request.depart_lons = [(request.home_lon + request.loop_lons[0]) / 2]
+        # Nav2 may finish the departure before the exact coordinate. Extend
+        # the incoming loop leg behind the entry so that pose has an anchor.
+        request.loop_lats.append(request.home_lat - (request.loop_lats[0] - request.home_lat) * 4 / 3)
+        request.loop_lons.append(request.home_lon - (request.loop_lons[0] - request.home_lon) * 4 / 3)
+        request.loop_waypoint_action_jsons.append("")
+        # Leave the loop heading west and approach HOME from the west.
+        # A direct return to HOME from the first checkpoint demands a U-turn.
+        pose = node.odom[-1].pose.pose
+        yaw = math.radians(request.home_yaw_deg)
+        return_ll = [
+            ll_from_local(
+                pose.position.x + x * math.cos(yaw) - y * math.sin(yaw),
+                pose.position.y + x * math.sin(yaw) + y * math.cos(yaw),
+            )
+            for x, y in ((12, 15), (-8, 15), (-14, 8), (-8, 0))
+        ]
+        request.return_lats, request.return_lons = map(list, zip(*return_ll))
         accepted = runtime.call(
-            "set active patrol", node.set_patrol,
-            # HOME at the spawn pose makes the selected return exit the next
-            # checkpoint after entering PATROL.  The previous HOME=P3 setup
-            # required traversing most of the loop before the coordinator
-            # could cancel it and dispatch HOME, which made this functional
-            # smoke timeout inside EXIT_LOOP.
-            patrol_request(node.odom[-1].pose.pose, home_at_origin=True),
-            timeout_s=8.0)
+            "set active patrol", node.set_patrol, request, timeout_s=8.0)
         if not accepted.ok:
             raise RuntimeError(f"active patrol rejected: {accepted.error}")
         join_odom_start = len(node.odom)
@@ -838,7 +873,7 @@ def main():
                         "brake_pct": node.final_commands[-1].brake_pct,
                     }),
             })
-        assert_battery_phase_sequence(event_history())
+        assert_battery_phase_sequence(event_history()[event_start:])
         success = True
         runtime.report.evidence = diagnostic_evidence()
     except Exception as exc:
