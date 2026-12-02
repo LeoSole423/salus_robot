@@ -21,6 +21,7 @@ setup(
     extras_require={"test": ["pytest"]},
     entry_points={
         "console_scripts": [
+            "remote_link_monitor = salus_control.remote_link_monitor:main",
             "controller_server_node = salus_control.controller_server_node:main",
             "legacy_vehicle_command_node = salus_control.legacy_vehicle_command_node:main",
             "vehicle_command_comparison_node = salus_control.vehicle_command_comparison_node:main",

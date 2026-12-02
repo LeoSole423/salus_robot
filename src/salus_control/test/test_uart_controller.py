@@ -34,3 +34,18 @@ def test_safe_reset() -> None:
     assert state.steer_pct == 0
     assert state.speed_mps == 0.0
     assert state.brake_pct == 0
+
+
+def test_safe_uart_transition_preserves_latched_estop_only_when_requested():
+    from salus_control.rpy_esp32_comms.transport import CommsClient
+
+    client = CommsClient(port="/dev/null")
+    client.apply_drive_command(
+        drive_enabled=False, estop=True, speed_mps=0.0, steer_pct=0, brake_pct=100,
+    )
+    client._set_safe_state(preserve_estop=True)
+    state = client.get_command_state()
+    assert state["estop"] and state["brake_pct"] == 100
+    assert not state["drive_enabled"]
+    client._set_safe_state()
+    assert not client.get_command_state()["estop"]

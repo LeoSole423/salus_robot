@@ -15,8 +15,10 @@ from salus_interfaces.msg import (
 )
 from salus_interfaces.srv import SetSimBatteryPreset, SetSimBatteryState
 from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile
 from sensor_msgs.msg import BatteryState
-from std_msgs.msg import String
+from std_msgs.msg import Bool, String
+from std_srvs.srv import Trigger
 
 from .battery_estimator import (
     BatteryEstimator,
@@ -25,6 +27,7 @@ from .battery_estimator import (
 )
 from .control_logic import (
     DesiredCommand,
+    apply_link_loss_pause,
     command_from_cmd_vel,
     safe_command,
     select_effective_command,
@@ -36,6 +39,8 @@ from .canonical_command_consumer import (
     desired_command_from_canonical,
 )
 from .external_battery import external_battery_sample
+from .remote_stop_rearm import RearmEvidence, SIM_STATIONARY_LIMIT_MPS, rearm_block_reason
+from .remote_stop_store import RemoteStopStore
 from .serial_port_resolver import resolve_serial_port
 from .transport_backends import create_transport_backend
 
@@ -116,6 +121,9 @@ class ControllerServerNode(Node):
         self.declare_parameter("battery_guard_clear_voltage", 48.0)
         self.declare_parameter("battery_guard_clear_persist_s", 30.0)
         self.declare_parameter("transport_backend", "uart")
+        self.declare_parameter("remote_stop_state_file", "")
+        self.declare_parameter("enable_uart_remote_stop", False)
+        self.declare_parameter("enable_remote_link_motion_hold", False)
         self.declare_parameter("command_input_mode", "legacy_cmd_vel")
         self.declare_parameter("canonical_command_topic", "/vehicle/command_shadow")
         self.declare_parameter("canonical_max_future_skew_s", 0.1)
@@ -334,6 +342,24 @@ class ControllerServerNode(Node):
             sim_invert_measured_steer_sign=self._sim_invert_measured_steer_sign,
             sim_max_joint_odom_steer_delta_deg=self._sim_max_joint_odom_steer_delta_deg,
         )
+        self._remote_stop_active = False
+        uart_remote_stop = self._transport_backend == "uart" and bool(
+            self.get_parameter("enable_uart_remote_stop").value
+        )
+        remote_stop_enabled = self._transport_backend == "sim_gazebo" or uart_remote_stop
+        stop_state_file = str(self.get_parameter("remote_stop_state_file").value)
+        if uart_remote_stop and not stop_state_file:
+            raise ValueError("UART remote stop requires a persistent state file")
+        self._remote_stop_store = RemoteStopStore(stop_state_file if remote_stop_enabled else "")
+        try:
+            self._remote_stop_active = self._remote_stop_store.load(
+                fail_closed_if_missing=uart_remote_stop
+            )
+        except OSError as error:
+            self._remote_stop_active = True
+            self.get_logger().error(f"Remote stop state unreadable: {error}")
+        if self._remote_stop_active:
+            self._apply_to_controller(self._remote_stop_command())
         self._client.start()
 
         self.get_logger().info(
@@ -382,6 +408,20 @@ class ControllerServerNode(Node):
                 self._on_set_sim_battery_state,
             )
 
+        if remote_stop_enabled:
+            self.create_service(Trigger, "~/activate_remote_stop", self._activate_remote_stop)
+            self.create_service(Trigger, "~/rearm_remote_stop", self._rearm_remote_stop)
+            self.create_service(Trigger, "~/get_remote_stop", self._get_remote_stop)
+            if self._remote_stop_active:
+                self._control_tick()
+
+        self._remote_link_motion_hold = False
+        if self.get_parameter("enable_remote_link_motion_hold").value:
+            self.create_subscription(
+                Bool, "/salus/remote_link_pause_due", self._on_remote_link_pause,
+                QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
+            )
+
         self.create_timer(1.0 / self._control_hz, self._control_tick)
         self.create_timer(1.0 / self._telemetry_pub_hz, self._telemetry_tick)
 
@@ -424,6 +464,8 @@ class ControllerServerNode(Node):
         )
 
     def _on_cmd_vel_final(self, msg: CmdVelFinal) -> None:
+        if self._remote_stop_active:
+            return
         command_source = int(getattr(msg, "source", int(CmdVelFinal.SOURCE_UNKNOWN)))
         cmd = command_from_cmd_vel(
             linear_x=msg.twist.linear.x,
@@ -467,6 +509,8 @@ class ControllerServerNode(Node):
         )
 
     def _on_canonical_vehicle_command(self, msg: VehicleCommand) -> None:
+        if self._remote_stop_active:
+            return
         assert self._canonical_consumer is not None
         sample = CanonicalCommandSample(
             stamp_ns=msg.header.stamp.sec * 1_000_000_000 + msg.header.stamp.nanosec,
@@ -558,7 +602,91 @@ class ControllerServerNode(Node):
     def _apply_to_controller(self, cmd: DesiredCommand) -> None:
         self._client.apply_command(cmd)
 
+    def _activate_remote_stop(
+        self, _request: Trigger.Request, response: Trigger.Response,
+    ) -> Trigger.Response:
+        self._remote_stop_active = True
+        self._control_tick()
+        try:
+            self._remote_stop_store.save(True)
+        except OSError as error:
+            self.get_logger().error(f"Remote stop latched but persistence failed: {error}")
+            response.message = "REMOTE_STOP_PERSISTENCE_FAILED"
+            return response
+        response.success = True
+        response.message = "Remote stop requested at controller"
+        return response
+
+    def _get_remote_stop(
+        self, _request: Trigger.Request, response: Trigger.Response,
+    ) -> Trigger.Response:
+        response.success = self._remote_stop_active
+        return response
+
+    def _rearm_remote_stop(
+        self, _request: Trigger.Request, response: Trigger.Response,
+    ) -> Trigger.Response:
+        telemetry = self._client.get_latest_telemetry()
+        fresh = telemetry is not None and telemetry.ready and (
+            0.0 <= time.monotonic() - telemetry.rx_monotonic_s <= self._telemetry_stale_timeout_s
+        )
+        reason = rearm_block_reason(RearmEvidence(
+            stop_active=self._remote_stop_active,
+            telemetry_fresh=bool(fresh and telemetry.estop_active),
+            measured_speed_mps=telemetry.speed_mps if fresh else None,
+            # The web coordinator checks these before calling this private service.
+            navigation_idle=True,
+            manual_neutral=True,
+        ), stationary_limit_mps=SIM_STATIONARY_LIMIT_MPS)
+        if reason is not None:
+            response.message = reason
+            return response
+
+        try:
+            self._remote_stop_store.save(False)
+        except OSError as error:
+            self.get_logger().error(f"Remote stop release persistence failed: {error}")
+            response.message = "REMOTE_STOP_PERSISTENCE_FAILED"
+            return response
+
+        self._auto_cmd = safe_command()
+        self._auto_stamp_s = float("-inf")
+        if self._canonical_consumer is not None:
+            self._canonical_consumer.clear()
+        self._remote_stop_active = False
+        self._apply_to_controller(self._auto_cmd)
+        response.success = True
+        return response
+
+    def _on_remote_link_pause(self, message: Bool) -> None:
+        if message.data and not self._remote_link_motion_hold:
+            self._remote_link_motion_hold = True
+            self._control_tick()
+
+    @staticmethod
+    def _remote_stop_command() -> DesiredCommand:
+        return DesiredCommand(
+            drive_enabled=False, estop=True, speed_mps=0.0, steer_pct=0, brake_pct=100,
+        )
+
     def _control_tick(self) -> None:
+        if self._remote_stop_active:
+            command = ControllerServerNode._remote_stop_command()
+            self._apply_to_controller(command)
+            self._last_source = "remote_stop"
+            message = String()
+            message.data = json.dumps({
+                "mode": "auto",
+                "input_mode": self._command_input_mode,
+                "source": self._last_source,
+                "fresh": False,
+                "global_estop": True,
+                "command": asdict(command),
+                "timestamp": time.time(),
+            })
+            self._status_pub.publish(message)
+            return
+
         now = time.monotonic()
         if self._canonical_consumer is not None:
             effective = self._canonical_consumer.tick(now)
@@ -567,6 +695,7 @@ class ControllerServerNode(Node):
                 steering_limit_rad=self._sim_max_steering_angle_rad,
             )
             self._auto_cmd = cmd
+            cmd = apply_link_loss_pause(cmd, paused=self._remote_link_motion_hold)
             source = f"canonical_{effective.reason}"
             fresh = effective.valid
             self._apply_to_controller(cmd)
@@ -593,7 +722,7 @@ class ControllerServerNode(Node):
             auto_stamp_s=auto_stamp_s,
             auto_timeout_s=self._auto_timeout_s,
         )
-        cmd = result.command
+        cmd = apply_link_loss_pause(result.command, paused=self._remote_link_motion_hold)
 
         if cmd.estop:
             cmd = DesiredCommand(

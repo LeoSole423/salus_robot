@@ -6,6 +6,18 @@ allowed_states:
   - parity_passed
   - hardware_validated
 components:
+  remote_stop:
+    source: operator request for supervised remote operation
+    target: salus_control and salus_web activation in simulation
+    state: ported
+    evidence:
+      - docs/migration-evidence/intent/remote-stop.md
+      - src/salus_control/test/test_controller_command_input.py
+      - src/salus_web/test/test_websocket_server.py
+      - src/salus_web/test/test_ros_gateway_mapping.py
+    note: Cockpit activation and rearming through the simulation web bridge.
+      Controller latch persisted in integrated simulation. Link-loss continuation
+      is wired in Cockpit and ROS. Production endpoint and UART deployment remain pending.
   navigation_incidents:
     source: SALUS autonomous steering incident 2026-11-27 21:30 Argentina
     target: salus_incident capture and replay, salus_web and Cockpit history

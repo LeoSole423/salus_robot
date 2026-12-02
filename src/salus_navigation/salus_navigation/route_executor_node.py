@@ -19,6 +19,7 @@ from nav2_msgs.msg import Costmap
 from nav2_msgs.srv import ClearEntireCostmap
 
 from .blocked_waypoint import WaypointOccupancy, bypass_checkpoint
+from std_msgs.msg import Bool
 from std_srvs.srv import Trigger
 from .path_health import costmap_view_from_message
 from nav_msgs.msg import Odometry, Path
@@ -58,7 +59,7 @@ from .route_recovery import (
     candidate_rejected, checkpoint_within_tolerance, is_costmap_data_issue,
     pending_checkpoint_suffix, profile_change_allowed,
 )
-from .route_state_machine import transition
+from .route_state_machine import resume_after_link_loss, transition
 from .nav_command_server import diagnostic_level
 from .planner_failure import operator_block_reason
 from .route_actions import ActionExecution, ActionState, parse_actions
@@ -148,6 +149,7 @@ class RouteExecutorNode(Node):
         self.declare_parameter("profile_coordinator_discovery_timeout_s", 5.0)
         self.declare_parameter("profile_transaction_timeout_s", 24.0)
         self._lock = threading.RLock()
+        self._remote_link_paused = False
         self._mission = RouteMission()
         self._preparation = None
         self._preparation_epoch = 0
@@ -259,11 +261,17 @@ class RouteExecutorNode(Node):
             reliability=ReliabilityPolicy.RELIABLE,
             durability=DurabilityPolicy.TRANSIENT_LOCAL,
         )
+        self.create_subscription(
+            Bool, "/salus/remote_link_pause_due", self._on_remote_link_pause, route_path_qos,
+        )
         self._mission_path = self.create_publisher(
             Path, "/route_executor/mission_path", route_path_qos
         )
         self._chunk_path = self.create_publisher(
             Path, "/route_executor/active_chunk_path", route_path_qos
+        )
+        self.create_service(
+            Trigger, "/route_executor/resume_remote_link", self._resume_remote_link,
         )
         self.create_service(SetRouteMissionLL, "/route_executor/set_route_mission_ll", self._set)
         self.create_service(CancelRouteMission, "/route_executor/cancel_route_mission", self._cancel)
@@ -366,6 +374,32 @@ class RouteExecutorNode(Node):
             and steady_age_s <= self._route_progress_pose_max_age_s
         )
 
+    def _on_remote_link_pause(self, message: Bool) -> None:
+        with self._lock:
+            if not message.data or self._remote_link_paused:
+                return
+            self._remote_link_paused = True
+            self._preparation_epoch += 1
+            self._preparation = None
+            self._preparation_rejection = "ROUTE_REMOTE_LINK_PAUSED"
+            self._pause("ROUTE_REMOTE_LINK_PAUSED", cancel_goal=False)
+
+    def _resume_remote_link(self, _request, response):
+        with self._lock:
+            self._remote_link_paused = False
+            if not resume_after_link_loss(self._mission):
+                response.message = "No route paused by the remote link"
+                return response
+            self._preparation_rejection = ""
+            self._recovery.reset()
+            self._recovery_clears = None
+            self._checkpoint_tracker = None
+            self._checkpoint_tracker_key = None
+            self._dispatch()
+            response.success = self._mission.phase != RoutePhase.PAUSED
+            response.message = self._mission.pause_reason
+            return response
+
     def _set(self, request, response):
         lats, lons, yaws = list(request.lats), list(request.lons), list(request.yaws_deg)
         actions, roles = list(request.waypoint_action_jsons), list(request.waypoint_roles)
@@ -389,6 +423,9 @@ class RouteExecutorNode(Node):
             for index, (lat, lon, yaw) in enumerate(zip(lats, lons, yaws))
         )
         with self._lock:
+            if getattr(self, "_remote_link_paused", False):
+                response.ok, response.error = False, "remote link pause is active"
+                return response
             self._preparation_epoch += 1
             self._preparation_rejection = ""
             response.preparation_id = self._preparation_epoch
@@ -1551,7 +1588,7 @@ class RouteExecutorNode(Node):
             self._event(DiagnosticStatus.OK, "ROUTE_LOOP_COMPLETED", "loop route completed",
                         mission_id=self._mission.mission_id)
 
-    def _pause(self, reason: str) -> None:
+    def _pause(self, reason: str, *, cancel_goal: bool = True) -> None:
         bypass = getattr(self, "_waypoint_bypass", None)
         if bypass is not None:
             self._chunk, self._mission.target_index, self._mission.loop_iteration = bypass["original"]
@@ -1570,8 +1607,9 @@ class RouteExecutorNode(Node):
         if self._action is not None:
             self._action.cancel(reason)
             self._action = self._action_future = None
-        future = self._cancel_goal.call_async(CancelNavGoal.Request())
-        future.add_done_callback(self._log_failed_cancel)
+        if cancel_goal:
+            future = self._cancel_goal.call_async(CancelNavGoal.Request())
+            future.add_done_callback(self._log_failed_cancel)
 
     def _cancel(self, _request, response):
         with self._lock:

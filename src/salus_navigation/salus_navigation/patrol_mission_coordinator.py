@@ -18,6 +18,9 @@ from nav_msgs.msg import Odometry
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile
+from std_msgs.msg import Bool
+from std_srvs.srv import Trigger
 from robot_localization.srv import FromLL
 from salus_interfaces.msg import BatteryMissionGuard, NavEvent
 from sensor_msgs.msg import BatteryState
@@ -182,6 +185,7 @@ class PatrolMissionCoordinator(Node):
         self.declare_parameter("battery_guard_timeout_s", 3.0)
         self.declare_parameter("low_battery_threshold_pct", 25.0)
         self._lock = threading.RLock()
+        self._remote_link_paused = False
         self._machine = None
         self._spec = None
         self._preparation = None
@@ -244,8 +248,15 @@ class PatrolMissionCoordinator(Node):
             str(self.get_parameter("battery_state_topic").value),
             self._on_battery_state,
             10)
+        self.create_subscription(
+            Bool, "/salus/remote_link_pause_due", self._on_remote_link_pause,
+            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
+        )
         self._events = self.create_publisher(
             NavEvent, "/nav_command_server/events", 10)
+        self.create_service(
+            Trigger, "~/resume_remote_link", self._resume_remote_link,
+        )
         self.create_service(
             SetPatrolMissionLL,
             "/route_executor/set_patrol_mission_ll",
@@ -347,6 +358,26 @@ class PatrolMissionCoordinator(Node):
                       self._pose.y - self._spec.home.map_y)
             <= float(self.get_parameter("at_home_tolerance_m").value))
 
+    def _on_remote_link_pause(self, message: Bool) -> None:
+        with self._lock:
+            if not message.data or self._remote_link_paused:
+                return
+            self._remote_link_paused = True
+            self._preparation = None
+            if self._preparation_status == "preparing":
+                self._preparation_status = "cancelled"
+                self._preparation_rejection = "PATROL_REMOTE_LINK_PAUSED"
+            if self._machine is not None and self._machine.state.active:
+                self._machine.pause_for_link_loss()
+
+    def _resume_remote_link(self, _request, response):
+        with self._lock:
+            self._remote_link_paused = False
+            if self._machine is not None:
+                self._machine.resume_after_link_loss()
+            response.success = True
+            return response
+
     def _set(self, request, response):
         spec, error = patrol_spec_from_request(request, self._defaults())
         response.loop_input_waypoint_count = 0 if spec is None else len(
@@ -360,6 +391,9 @@ class PatrolMissionCoordinator(Node):
                 ("loop", spec.loop), ("depart", spec.depart), ("return", spec.returning)):
             points.extend((label, point) for point in route.waypoints)
         with self._lock:
+            if getattr(self, "_remote_link_paused", False):
+                response.ok, response.error = False, "remote link pause is active"
+                return response
             self._preparation_id += 1
             self._preparation_status = "preparing"
             self._preparation_rejection = ""
@@ -687,6 +721,9 @@ class PatrolMissionCoordinator(Node):
 
     def _request_return(self, _request, response):
         with self._lock:
+            if getattr(self, "_remote_link_paused", False):
+                response.ok, response.error = False, "remote link pause is active"
+                return response
             machine = self._machine
             if machine is None:
                 response.ok, response.error = False, "no active patrol mission"

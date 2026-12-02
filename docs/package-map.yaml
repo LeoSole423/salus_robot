@@ -44,6 +44,7 @@ packages:
     may_depend_on: [salus_interfaces, salus_description]
     status: ported_3d_simulation_and_scan_preview_pending_rs16_replay
   salus_control:
+    remote_stop: simulation_only_latched_stop_and_rearm
     simulated_actuation: fortress_twist_yaw_rate_contract_adr_0017
     owner: vehicle_control
     build_type: ament_python
@@ -73,6 +74,7 @@ packages:
     may_depend_on: [salus_interfaces]
     status: bounded_vector_keepout_layer_active_in_nav2_runtime
   salus_web:
+    remote_stop: bridges_stop_and_rearm_in_integrated_simulation
     owner: operator_bridge
     camera_recordings: optional_mission_and_manual_mediamtx_coordinator
     advisory_person_watch: independent_host_service_deploy_person_watch_no_motion_authority

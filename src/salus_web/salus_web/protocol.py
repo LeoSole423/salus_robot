@@ -20,9 +20,9 @@ KNOWN_OPERATIONS = frozenset(
         "history_list", "history_patrol", "history_incident",
         "list_routes", "get_route", "save_route", "delete_route",
         "recordings_status", "recordings_list", "recordings_start", "recordings_stop",
-        "get_state", "set_control_lock", "control_heartbeat", "set_zones_geojson",
+        "get_state", "set_control_lock", "resume_remote_link", "control_heartbeat", "set_zones_geojson",
         "load_zones_file", "save_waypoints_file", "load_waypoints_file", "set_goal_ll",
-        "cancel_goal", "brake", "set_route_ll", "cancel_route", "set_patrol_ll",
+        "cancel_goal", "brake", "activate_remote_stop", "rearm_remote_stop", "set_route_ll", "cancel_route", "set_patrol_ll",
         "cancel_patrol", "request_return_home", "set_navigation_profile",
         "set_manual_mode", "set_manual_cmd", "get_nav_snapshot", "set_sensor_info_view",
         "camera_pan", "camera_zoom_toggle", "get_camera_status", "camera_ptz_move",
@@ -206,7 +206,7 @@ def is_controlled_operation(request: OperatorRequest) -> bool:
     if request.op in {"camera_sweep", "camera_light"}:
         return request.fields.get("enabled") is True
     if request.op in {
-        "recordings_start", "recordings_stop",
+        "recordings_start", "recordings_stop", "rearm_remote_stop", "resume_remote_link",
         "set_goal_ll", "set_route_ll", "set_patrol_ll", "set_navigation_profile",
         "request_return_home", "set_manual_cmd", "camera_pan", "camera_zoom_toggle",
         "camera_ptz_move", "camera_ptz_preset", "camera_ptz_set_preset",

@@ -101,3 +101,48 @@ antes se enviaba el ángulo en radianes y el radio dependía artificialmente de
 la velocidad. Freno, E-stop, signos y límites de actuador se conservan.
 El cambio es sólo simulado; no modifica UART ni firmware. `/odom_raw` del plugin
 integra articulaciones y no es una referencia física independiente.
+
+### Parada remota en simulación
+
+Con el backend `sim_gazebo`, `~/activate_remote_stop` (servicio ROS
+`std_srvs/srv/Trigger` con QoS de servicios por defecto) pide freno al
+100 %, inhibe tracción y activa el indicador E‑STOP del comando. El
+controlador vuelve a aplicar la orden en cada ciclo, con prioridad sobre
+ambos modos de entrada. La respuesta confirma que el controlador procesó
+la orden. La confirmación de detención requiere telemetría de velocidad.
+
+El puente de simulación usa `~/rearm_remote_stop` (servicio ROS
+`std_srvs/srv/Trigger`, QoS por defecto) tras comprobar que la navegación
+y el mando están en reposo. El controlador exige telemetría vigente con
+E‑STOP y velocidad dentro de 0,02 m/s. Al rearmar descarta consignas
+almacenadas y aplica reposo. Estos servicios están disponibles únicamente
+en simulación.
+
+`remote_stop_state_file` es una ruta de archivo, de tipo string. Su valor
+por defecto es vacío en el launch aislado y
+`runtime/control/sim-remote-stop.state` en la simulación integrada. Un
+valor vacío usa memoria. Una ruta configurada guarda el enclavamiento y
+el rearme con reemplazo atómico y sincronización a disco. El puente
+consulta `~/get_remote_stop` (`std_srvs/srv/Trigger`, QoS de servicios
+por defecto) para recuperar la parada tras su propio reinicio.
+
+El perfil de banco UART puede habilitar los mismos servicios con
+`enable_uart_remote_stop` (booleano, por defecto false). Exige una ruta
+persistente y trata un archivo ausente como parada activa. Su uso
+requiere un firmware que retenga E‑STOP durante una pérdida de UART.
+
+`remote_link_monitor` acepta `operator_health_url` (string HTTP(S)
+sin credenciales). Exige HTTP 204 y comprueba cada 5 s con timeout de 2 s. Publica
+`/salus/remote_link_connected` y `/salus/remote_link_pause_due` con tipo
+`std_msgs/msg/Bool`, fiable y transient local. El perfil real lo inicia
+solo con `enable_remote_link_monitor` (booleano, por defecto false).
+`enable_remote_link_motion_hold` (booleano, por defecto false) permite
+probar la retención de consignas en el controlador. La retención queda
+enclavada durante la vida del nodo. La pausa de misión y su continuación
+todavía requieren integración con navegación.
+
+
+`/salus_remote_link_monitor/set_paused` (`std_srvs/srv/SetBool`, QoS
+de servicios por defecto) se usa desde el puente web para autorizar
+la recuperación o volver a enclavar la pausa ante un fallo. La
+recuperación exige una nueva respuesta HTTP 204 del endpoint.

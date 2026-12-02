@@ -76,3 +76,36 @@ en SQLite cuando `history_path` apunta a una ruta escribible. Cockpit consulta
 `history_list` y `history_patrol` sin adquirir control. El identificador estable
 de la instancia se configura con `history_robot` (por defecto `salus`).
 Ver [señales, tiempos y contrato](../../docs/migration-evidence/intent/operational-history.md).
+
+### Activación de parada remota en simulación
+
+`enable_remote_stop` es un parámetro booleano de arranque, deshabilitado
+por defecto. La simulación integrada lo habilita y el mensaje `state`
+lo anuncia como `remote_stop_enabled`. Indica configuración del puente.
+La disponibilidad del servicio se comprueba al recibir una solicitud.
+
+`{"op":"activate_remote_stop","client_req_id":"stop-1"}` solicita la parada
+al servicio ROS `/salus_controller/activate_remote_stop` (tipo
+`std_srvs/srv/Trigger`, QoS de servicios por defecto). La activación se
+admite desde una conexión normal con independencia de la sesión de mando.
+Las conexiones `nav-live` conservan el acceso de solo lectura. Un
+`ack` con `ok: true` indica que el controlador aceptó la solicitud.
+Para confirmar la detención se requiere telemetría del vehículo.
+
+
+Después del enclavamiento, el puente solicita cancelar patrulla, ruta
+y objetivo Nav2 y desactivar el modo manual. La cancelación sigue en
+segundo plano y emite `remote_stop_cancellation` con `status`
+(`completed` o `failed`) y `cancellation_failures`. El mensaje
+`state` incluye `remote_stop_cancellation` con el último resultado o
+`status: pending` mientras la cancelación sigue en curso.
+
+`state.remote_stop_status` indica `idle`, `stopping`, `braking`,
+`stopped`, `unknown`, `rearm_available` o `cancel_failed`. Con el mando adquirido y la parada confirmada,
+`{"op":"rearm_remote_stop","client_req_id":"rearm-1"}` vuelve a consultar
+la navegación antes de pedir al controlador que libere la parada.
+
+Con `enable_remote_link_resume` se publica `state.remote_link_status`
+(`idle`, `paused`, `resume_available` o `resuming`). La operación
+`resume_remote_link` solo admite al dueño de la sesión de mando y
+requiere el monitor, el servidor Nav2 y los ejecutores de ruta y patrulla.

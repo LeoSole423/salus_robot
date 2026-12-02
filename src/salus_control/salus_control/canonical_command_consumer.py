@@ -123,6 +123,12 @@ class CanonicalCommandConsumer:
         self.effective = safe_effective_command("no_command")
         self._validity_s = 0.0
 
+    def clear(self) -> None:
+        """Invalidate the command while retaining the source ordering watermark."""
+        self.received_at_s = None
+        self.effective = safe_effective_command("no_command")
+        self._validity_s = 0.0
+
     def ingest(
         self,
         sample: CanonicalCommandSample,

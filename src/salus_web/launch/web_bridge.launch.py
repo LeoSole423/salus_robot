@@ -13,6 +13,8 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument("ws_host", default_value="0.0.0.0"),
         DeclareLaunchArgument("ws_port", default_value="8766"),
         DeclareLaunchArgument("enable_control_lock", default_value="true"),
+        DeclareLaunchArgument("enable_remote_stop", default_value="false"),
+        DeclareLaunchArgument("enable_remote_link_resume", default_value="false"),
         DeclareLaunchArgument("control_lock_start_locked", default_value="true"),
         DeclareLaunchArgument("control_lock_heartbeat_timeout_s", default_value="2.5"),
         DeclareLaunchArgument("service_timeout_s", default_value="5.0"),
@@ -49,6 +51,8 @@ def generate_launch_description() -> LaunchDescription:
                 "ws_host": LaunchConfiguration("ws_host"),
                 "ws_port": LaunchConfiguration("ws_port"),
                 "enable_control_lock": LaunchConfiguration("enable_control_lock"),
+                "enable_remote_stop": LaunchConfiguration("enable_remote_stop"),
+                "enable_remote_link_resume": LaunchConfiguration("enable_remote_link_resume"),
                 "control_lock_start_locked": LaunchConfiguration(
                     "control_lock_start_locked"
                 ),
