@@ -366,7 +366,12 @@ class NavSnapshotServer(Node):
         try:
             lookup_time = stamp if isinstance(stamp, Time) else Time.from_msg(stamp)
             transform = self._tf.lookup_transform(target, source, lookup_time, Duration(seconds=float(self._parameter["tf_timeout_s"])))
-        except TransformException:
+        except TransformException as exc:
+            self.get_logger().warning(
+                f"TF {source} -> {target} at {lookup_time.nanoseconds} ns: "
+                f"{type(exc).__name__}: {exc}",
+                throttle_duration_sec=5.0,
+            )
             return None
         q = transform.transform.rotation
         yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))

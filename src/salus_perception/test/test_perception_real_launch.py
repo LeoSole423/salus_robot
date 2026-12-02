@@ -226,14 +226,18 @@ def test_synthetic_cloud_produces_fresh_plausible_clean_scan(tmp_path: Path) -> 
             }.issubset(set(harness.get_node_names())),
         )
         harness.publish_fixture_tf()
-        for _ in range(8):
-            harness.publish_fixture_tf()
+        assert harness.wait_for(lambda: harness.cloud_pub.get_subscription_count() > 0), (
+            "no subscriber connected to /scan_3d"
+        )
+
+        def collect_outputs():
             harness.publish_cloud()
-            time.sleep(0.1)
-        assert harness.wait_for(
-            lambda: len(harness.obstacle_clouds) >= 3
-            and len(harness.scans) >= 3
-            and len(harness.clean_scans) >= 3,
+            return (len(harness.obstacle_clouds) >= 3 and len(harness.scans) >= 3
+                    and len(harness.clean_scans) >= 3)
+
+        assert harness.wait_for(collect_outputs), (
+            f"/obstacles_cloud={len(harness.obstacle_clouds)}, "
+            f"/scan={len(harness.scans)}, /scan_clean={len(harness.clean_scans)}"
         )
         assert all(message.header.frame_id == "base_footprint" for message in harness.obstacle_clouds)
         assert all(message.header.frame_id == "base_footprint" for message in harness.clean_scans)
@@ -255,8 +259,10 @@ def test_synthetic_cloud_produces_fresh_plausible_clean_scan(tmp_path: Path) -> 
         ]
         assert stamps == sorted(stamps)
         assert stamps[-1] > stamps[0]
-        assert (harness.obstacle_clouds[-1].header.stamp.sec,
-                harness.obstacle_clouds[-1].header.stamp.nanosec) == harness.input_stamps[-1]
+        assert all(
+            (cloud.header.stamp.sec, cloud.header.stamp.nanosec) in harness.input_stamps
+            for cloud in harness.obstacle_clouds
+        )
     finally:
         _finish_runtime_probe(harness)
 

@@ -143,7 +143,9 @@ def test_real_legacy_wire_and_shadow_publishers_report_match() -> None:
             executor.add_node(ros_node)
 
         deadline = time.monotonic() + 3.0
-        while time.monotonic() < deadline and not diagnostics:
+        while time.monotonic() < deadline:
+            if diagnostics and int(diagnostic_values(diagnostics[-1])["compared"]) > 0:
+                break
             legacy = LegacyCmdVelFinal()
             legacy.twist.linear.x = 2.0
             legacy.twist.angular.z = 0.4
@@ -158,8 +160,8 @@ def test_real_legacy_wire_and_shadow_publishers_report_match() -> None:
         ]
         status = diagnostics[-1].status[0]
         values = diagnostic_values(diagnostics[-1])
-        assert status.level == DiagnosticStatus.OK
-        assert values["compared"] != "0"
+        assert status.level == DiagnosticStatus.OK, values
+        assert values["compared"] != "0", values
         assert values["matched"] == values["compared"]
         assert values["authoritative"] == "false"
     finally:
