@@ -352,9 +352,7 @@ class ControllerServerNode(Node):
             raise ValueError("UART remote stop requires a persistent state file")
         self._remote_stop_store = RemoteStopStore(stop_state_file if remote_stop_enabled else "")
         try:
-            self._remote_stop_active = self._remote_stop_store.load(
-                fail_closed_if_missing=uart_remote_stop
-            )
+            self._remote_stop_active = self._remote_stop_store.load()
         except OSError as error:
             self._remote_stop_active = True
             self.get_logger().error(f"Remote stop state unreadable: {error}")

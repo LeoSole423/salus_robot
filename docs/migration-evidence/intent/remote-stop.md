@@ -116,7 +116,9 @@ de consignas de navegación. No se habilita sobre equipos reales.
 
 El perfil real mantiene `enable_uart_remote_stop:=false`. Con el perfil
 de banco habilitado, el controlador requiere un archivo persistente.
-Un estado ausente o ilegible arranca enclavado. El transporte prepara
+Una parada guardada o un estado ilegible arranca enclavado. Si el
+archivo aún no existe, arranca a velocidad cero con tracción inhibida y
+freno liberado. El transporte prepara
 la trama de parada antes de abrir el puerto, conserva E‑STOP al cerrar
 y actualiza los campos de mando bajo un solo bloqueo. Cockpit distingue
 acuse, freno confirmado, reposo y datos vencidos.
