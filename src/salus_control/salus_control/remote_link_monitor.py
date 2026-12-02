@@ -22,7 +22,8 @@ class NoRedirect(HTTPRedirectHandler):
 
 def reachable(opener, url: str) -> bool:
     try:
-        with opener.open(Request(url, method="GET"), timeout=2.0) as response:
+        request = Request(url, method="GET", headers={"User-Agent": "SALUS-Remote-Link/1.0"})
+        with opener.open(request, timeout=2.0) as response:
             return response.status == 204
     except (OSError, URLError):
         return False
