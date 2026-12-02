@@ -248,3 +248,25 @@ def test_skipped_waypoint_is_linked_to_patrol_without_visit_credit(tmp_path):
     assert str(skipped["details"]["input_index"]) == "36"
     assert str(skipped["details"]["next_input_index"]) == "37"
     assert all(item["code"] != "ROUTE_CHECKPOINT_REACHED" for item in detail["items"])
+
+
+def test_route_recovery_records_attempt_and_reason_in_parent_patrol(tmp_path):
+    history = OperationalHistory(tmp_path / "history.sqlite", "rover", Mock())
+    try:
+        history.nav_event("patrol_mission_coordinator", "PATROL_MISSION_STARTED", 0,
+                          {"mission_id": "patrol"})
+        recovery = {"mission_id": "route", "parent_patrol_id": "patrol", "attempt": 1}
+        history.nav_event("route_executor", "ROUTE_BLOCKED_WAITING_DATA", 1,
+                          {**recovery, "reason": "COSTMAP_STALE"})
+        history.nav_event("route_executor", "ROUTE_BLOCKED_RETRYING", 1,
+                          {**recovery, "reason": "candidate_invalid:clearance_degraded"})
+        history.nav_event("route_executor", "ROUTE_BLOCKED_CLEARED", 0, recovery)
+    finally:
+        history.close()
+    patrol, = history.query("history_list", {"view": "patrols"})["items"]
+    _, waiting, retry, cleared = history.query("history_patrol", {"patrol_id": patrol["id"]})["items"]
+    assert waiting["details"]["reason_code"] == "COSTMAP_STALE"
+    assert retry["details"] == {
+        "attempt": "1", "reason_code": "candidate_invalid:clearance_degraded", "route_mission_id": "route",
+    }
+    assert cleared["details"] == {"attempt": "1", "route_mission_id": "route"}

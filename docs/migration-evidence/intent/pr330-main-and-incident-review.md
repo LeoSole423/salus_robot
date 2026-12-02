@@ -253,3 +253,21 @@ sin enviar un chunk ni mover el robot simulado. El observador de esa
 corrida registró timeout después de la pausa; el servicio de estado
 confirmó el motivo. Las trazas locales están en `artifacts/patrol-entry-auto`,
 `artifacts/patrol-entry-auto-final` y `artifacts/patrol-entry-auto-tight`.
+
+## Integración con main del 2 de diciembre
+
+La integración con `20e614b` conserva el frenado predictivo habilitado
+por defecto del #356 y el perfil de giro R4 predeterminado. La selección
+R3 sigue siendo explícita. La recuperación de obstáculos del #357
+conserva el waypoint pendiente, la validación del camino y el plazo
+monotónico de despacho. El ejecutor transmite esa opción hasta la
+solicitud a Nav2 y reserva la búsqueda de rumbo R3 para la entrada
+inicial de la patrulla, fuera de los reintentos de recuperación.
+Los consumidores ROS de `SetNavGoalLL` se compilan juntos.
+
+La suite Humble aislada pasó con 1510 pruebas, cero fallos y cinco omitidas.
+El bringup real en PC verificó R4 y R3, la selección de entrada y el
+controlador de frenado predictivo. Pasaron los smokes de recuperación
+por obstáculo transitorio, datos vencidos y obstáculo persistente.
+En Gazebo, ambos giros R3 eligieron aproximadamente ±70,2° y acreditaron
+dos checkpoints sin rulos ni giros en U. Sin validación en la Jetson.

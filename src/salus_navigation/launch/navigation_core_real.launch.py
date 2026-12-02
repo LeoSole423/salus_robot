@@ -34,7 +34,7 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument("use_keepout", default_value="true"),
         DeclareLaunchArgument("patrol_turn_profile", default_value="standard",
                               choices=["standard", "r3"]),
-        DeclareLaunchArgument("experimental_collision_hold", default_value="false"),
+        DeclareLaunchArgument("experimental_collision_hold", default_value="true"),
     ]
     def launch_nav2_nodes(context):
         enabled = collision_hold.perform(context).lower() == "true"

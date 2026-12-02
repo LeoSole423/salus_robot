@@ -44,7 +44,7 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument("use_keepout", default_value="true"),
         DeclareLaunchArgument("patrol_turn_profile", default_value="standard",
                               choices=["standard", "r3"]),
-        DeclareLaunchArgument("experimental_collision_hold", default_value="false"),
+        DeclareLaunchArgument("experimental_collision_hold", default_value="true"),
         DeclareLaunchArgument("zones_runtime_dir", default_value="runtime/zones"),
         DeclareLaunchArgument("patrol_runtime_dir", default_value="runtime/patrol"),
         DeclareLaunchArgument(

@@ -127,6 +127,28 @@ autoridad de velocidad.
   El BT multi-pose añade poda de goals superados y recuperaciones separadas de
   costmaps local/global, sin maniobras `Spin`/`BackUp` incompatibles con
   Ackermann.
+- `/path_health/inputs` (`salus_interfaces/msg/PathHealth`, QoS fiable,
+  volátil, profundidad 1) lo publica `path_health` a 5 Hz de reloj monotónico
+  mientras está activo, incluso entre metas. `route_executor` lo usa para
+  comprobar TF hacia el frame del costmap global y la edad del último
+  costmap. `KEEP_PATH` con motivo `inputs_fresh` indica datos frescos.
+  `STOP_AND_WAIT` distingue TF no disponible de costmap vencido o ausente.
+  Si se pierde la señal durante más de 1 s, se conserva la espera de
+  reintentos. Este tópico informa frescura y nunca autoriza movimiento.
+- Si Nav2 aborta tras un rechazo del candidato por margen o colisión, el
+  ejecutor reenvía el tramo pendiente con la evidencia actual de obstáculos.
+  Los checkpoints ya acreditados conservan su progreso. La aceptación de la
+  meta deja el estado en `RECOVERING` hasta que el nuevo camino pasa
+  `PathHealth`. Con TF o costmap vencidos se espera sin descontar intentos.
+  Si los rechazos agotan el presupuesto, el ejecutor publica `NEEDS_OPERATOR`.
+  El historial operativo conserva las transiciones, el motivo y el número de
+  intento de la patrulla o ruta correspondiente.
+- `retry_goal_request_timeout_s` (`float`, default 15,0 s, finito y
+  mayor que cero) limita la espera monotónica de la respuesta al reintento.
+  Al vencer, el ejecutor solicita cancelación y freno y publica
+  `NEEDS_OPERATOR` con motivo `NAV_GOAL_REQUEST_TIMEOUT`.
+  El servidor rechaza todo despacho que haya vencido. Ver
+  [ADR 0018](../../docs/decisions/0018-route-retry-goal-dispatch-deadline.md).
 - En simulación, `max_distance_m` (`float`, default de política 12,0 m,
   finito y mayor que `near_horizon_m`) se fija a 18,0 m. El costmap global
   marca `/scan_clean` hasta 19,0 m (el scan llega a 20,0 m). Esto da margen

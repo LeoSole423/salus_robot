@@ -53,6 +53,7 @@ packages:
   salus_navigation:
     owner: autonomy
     maneuver_admission: pure_geometry_bounded_wait_and_latched_operator_block_pc_only
+    route_recovery: candidate_rejection_retry_with_independent_tf_and_costmap_freshness
     build_type: ament_python
     language: python
     may_depend_on: [salus_interfaces, salus_description, salus_navigation_bt]

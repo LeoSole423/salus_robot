@@ -134,12 +134,13 @@ el backend detenido. Al hacer rollback conservar el directorio de estado: el
 backend anterior no consume este archivo. No migrar ni borrar el archivo único
 de waypoints o el estado de patrulla.
 
-## Frenado enclavado experimental en el rover real
+## Frenado por colisión prevista en el rover real
 
-`real_mvp.launch.py experimental_collision_hold:=true` selecciona
-`salus_navigation_bt::ObservedRpp` y habilita el enclavamiento del
-árbitro. El valor predeterminado es `false`. En el perfil real la
-reanudación automática permanece desactivada. Tras una predicción
+El perfil real habilita por defecto `salus_navigation_bt::ObservedRpp`
+y el enclavamiento del árbitro. Para desactivar esta función de forma
+explícita, iniciar `real_mvp.launch.py experimental_collision_hold:=false`.
+La reanudación automática y la omisión de waypoints ocupados permanecen
+desactivadas en el perfil real. Tras una predicción
 de colisión durante una meta activa, el árbitro mantiene cero
 velocidad y 100% de freno en modo autónomo. El operador puede asumir
 control manual. La reactivación autónoma después de un enclavamiento

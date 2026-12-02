@@ -6,6 +6,8 @@ float64[] lons
 float64[] yaws_deg
 bool loop
 bool suppress_success_brake
+# Host monotonic deadline for Nav2 dispatch, in ns. Zero is unrestricted.
+uint64 dispatch_deadline_steady_ns
 ---
 bool ok
 string error
