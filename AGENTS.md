@@ -84,6 +84,14 @@ Run focused package tests while iterating, then the full repository validation.
 Do not run a real launch against hardware without an explicit operator request
 and an accessible E-stop.
 
+## GitHub CI waiting
+
+- After opening or updating a PR, check CI status once. If checks are
+  pending, report the run link and end the turn.
+- If the operator asks to wait for CI or merge when it passes, wait quietly
+  and report the result. Fetch details or logs only to diagnose failed
+  checks. Avoid repeated status output while checks are pending.
+
 ## Definition of done
 
 - package README and `docs/package-map.yaml` agree;
