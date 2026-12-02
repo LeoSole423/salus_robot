@@ -32,16 +32,22 @@ def generate_launch_description() -> LaunchDescription:
     actions = [
         DeclareLaunchArgument("maneuver_wait_s", default_value="15.0"),
         DeclareLaunchArgument("use_keepout", default_value="true"),
+        DeclareLaunchArgument("patrol_turn_profile", default_value="standard",
+                              choices=["standard", "r3"]),
         DeclareLaunchArgument("experimental_collision_hold", default_value="true"),
     ]
     def launch_nav2_nodes(context):
         enabled = collision_hold.perform(context).lower() == "true"
+        tight_turns = LaunchConfiguration("patrol_turn_profile").perform(context) == "r3"
         return [
             Node(
                 package=package, executable=executable, name=name, output="screen",
                 parameters=params + (
                     [{"FollowPath.plugin": "salus_navigation_bt::ObservedRpp"}]
                     if enabled and name == "controller_server" else []
+                ) + (
+                    [{"GridBased.minimum_turning_radius": 3.0}]
+                    if tight_turns and name == "planner_server" else []
                 ),
                 remappings=remappings + (
                     [("goal_pose", "/nav2/internal_goal_pose")] if name == "bt_navigator" else []

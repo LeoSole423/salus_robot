@@ -24,6 +24,7 @@ from diagnostic_msgs.msg import DiagnosticArray  # noqa: E402
 from geometry_msgs.msg import Twist  # noqa: E402
 from lifecycle_msgs.msg import State  # noqa: E402
 from lifecycle_msgs.srv import GetState  # noqa: E402
+from rcl_interfaces.srv import GetParameters  # noqa: E402
 from nav2_msgs.action import ComputePathToPose  # noqa: E402
 from nav2_msgs.msg import Costmap  # noqa: E402
 from nav_msgs.msg import Odometry  # noqa: E402
@@ -399,7 +400,7 @@ def _publishers(harness: Node, topic: str) -> set[str]:
     return {info.node_name for info in harness.get_publishers_info_by_topic(topic)}
 
 
-def _run_integration(log_root: Path, runtime_dir: Path) -> None:
+def _run_integration(log_root: Path, runtime_dir: Path, turn_profile: str) -> None:
     rclpy.init(domain_id=int(_DOMAIN_ID))
     harness = RealStackIntegrationHarness()
     executor = SingleThreadedExecutor()
@@ -413,6 +414,7 @@ def _run_integration(log_root: Path, runtime_dir: Path) -> None:
         navigation_command = NAVIGATION_LAUNCH[1] + (
             "use_keepout:=true",
             f"zones_runtime_dir:={runtime_dir}",
+            f"patrol_turn_profile:={turn_profile}",
         )
         processes.append(_start_launch(navigation_command, log_root / "navigation.log"))
 
@@ -508,6 +510,26 @@ def _run_integration(log_root: Path, runtime_dir: Path) -> None:
             25.0,
             "Nav2 local/global costmaps",
         )
+
+        for node_name, param in (
+            ("planner_server", "GridBased.minimum_turning_radius"),
+            ("route_executor", "preview_patrol_entry"),
+            ("controller_server", "FollowPath.desired_linear_vel"),
+            ("controller_server", "FollowPath.plugin"),
+        ):
+            client = harness.create_client(GetParameters, f"/{node_name}/get_parameters")
+            _wait_for_service(harness, client, 5.0, param)
+            future = client.call_async(GetParameters.Request(names=[param]))
+            harness.wait_for(lambda: future.done(), 5.0, f"{param} response")
+            value, = future.result().values
+            if param == "preview_patrol_entry":
+                assert value.bool_value == (turn_profile == "r3")
+            elif node_name == "planner_server":
+                assert value.double_value == (3.0 if turn_profile == "r3" else 4.0)
+            elif param == "FollowPath.plugin":
+                assert value.string_value == "salus_navigation_bt::ObservedRpp"
+            else:
+                assert value.double_value == 1.6
 
         assert harness.count_publishers("/clock") == 0
         assert _publishers(harness, "/cmd_vel_safe") == {"collision_monitor"}
@@ -636,10 +658,11 @@ def _run_integration(log_root: Path, runtime_dir: Path) -> None:
             rclpy.shutdown()
 
 
-def test_real_stack_integration_pc_runtime(tmp_path: Path) -> None:
+@pytest.mark.parametrize("turn_profile", ["standard", "r3"])
+def test_real_stack_integration_pc_runtime(tmp_path: Path, turn_profile: str) -> None:
     """Exercise real owners end-to-end using only synthetic physical inputs."""
     with tempfile.TemporaryDirectory(
         prefix="salus-real-stack-integration-", dir="/tmp"
     ) as temp:
         root = Path(temp)
-        _run_integration(root, root / "empty-zones")
+        _run_integration(root, root / "empty-zones", turn_profile)

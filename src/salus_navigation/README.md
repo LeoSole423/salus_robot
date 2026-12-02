@@ -274,3 +274,28 @@ Ese probe sólo ejecuta nodos software y estimula cmd_vel_safe en un DDS aislado
 no lanza controller/UART/simulador. El artefacto conserva el payload de ruta que
 salus_web entrega a Cockpit. La ejecución física y la distancia de frenado no
 están validadas.
+
+### Perfil experimental de patrulla R3
+
+```bash
+ros2 launch salus_bringup sim_operational.launch.py patrol_turn_profile:=r3 rviz:=true
+```
+
+El selector `patrol_turn_profile` está disponible en los launches de
+simulación y en el bringup real. `standard` conserva el archivo Nav2 seleccionado. `r3` carga
+`GridBased.minimum_turning_radius=3.0` en Smac al configurar el planificador,
+con la velocidad, el límite de dirección y las protecciones de maniobras de
+la configuración seleccionada. Se puede verificar el valor efectivo con
+`ros2 param get /planner_server GridBased.minimum_turning_radius` después de
+activar Nav2. El perfil real se habilita explícitamente y requiere validación
+en el vehículo.
+
+Con `r3`, el ejecutor simulado evalúa el primer tramo del bucle de patrulla si su
+primer waypoint tiene rumbo automático y está a más de 2,5 m y hasta 8 m.
+Primero solicita a Smac un plan con el rumbo habitual. Si el plan falla
+o contiene un rulo o giro en U, prueba hasta cuatro rumbos derivados del
+arco de entrada y de la dirección del tramo siguiente. Cada prueba
+incluye todo el tramo ordenado. La búsqueda tiene un presupuesto de 8 s
+de reloj monotónico. Se pausa si no hay candidato admisible, cambia la
+pose inicial o se agota el tiempo. El candidato elegido se envía por
+el flujo habitual de Nav2 y vuelve a pasar sus protecciones.

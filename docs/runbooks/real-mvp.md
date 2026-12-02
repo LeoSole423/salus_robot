@@ -151,3 +151,38 @@ detenida y E-stop accesible. Verificar que Nav2 esté activo, que el
 controlador use ObservedRpp y que el árbitro lea el parámetro habilitado.
 La orden ROS, la confirmación del controlador de bajo nivel y el
 frenado físico son tres observaciones distintas.
+
+## Perfil de giro R3 para una prueba supervisada
+
+`SALUS_PATROL_TURN_PROFILE` acepta `standard` (predeterminado) y `r3`.
+Cuando el operador autorice la prueba, seleccionar `r3` en el entorno del
+servicio y arrancar el runtime con el procedimiento de este runbook. En un
+launch manual, el argumento equivalente es `patrol_turn_profile:=r3`.
+
+Con los nodos activos y el robot inmovilizado, comprobar en el entorno ROS
+del runtime que `/planner_server` lea `GridBased.minimum_turning_radius=3.0`
+y `/route_executor` lea `preview_patrol_entry=true`. El evento
+`ROUTE_ENTRY_PLAN_SELECTED` registra el rumbo original y el elegido. El
+planificador es compartido por Nav2 y el selector de rumbo actúa solo en el
+primer tramo cercano del bucle de patrulla con rumbo automático. La selección
+no altera la velocidad, el límite de dirección ni el guard de maniobras.
+
+Para volver al perfil habitual, seleccionar `standard` en el entorno y
+reiniciar el runtime según el mismo procedimiento. La aceptación física del
+perfil R3 queda pendiente.
+
+Para actualizar un rover que ya usa este servicio, anotar el SHA publicado
+y el SHA activo antes de tocar el checkout. Verificar árbol limpio y
+preservar la configuración local, el estado persistente y los cachés de
+ambos SHA. Con el rover inmovilizado y la patrulla cancelada, avanzar el
+checkout por fast-forward al SHA aprobado y ejecutar
+`./tools/prepare_real_runtime.sh` como el usuario del servicio. El cambio
+de contrato de `SetNavGoalLL` requiere recompilar el workspace completo
+que consume esa interfaz.
+
+Para la primera puesta en servicio tras actualizar, conservar
+`SALUS_PATROL_TURN_PROFILE=standard` y verificar readiness con el
+procedimiento anterior. La prueba R3 es un arranque separado con el
+operador presente. Ante un fallo de readiness, detener el servicio,
+recuperar el SHA anterior con su runtime preparado y volver a verificar
+readiness antes de reanudar la operación.

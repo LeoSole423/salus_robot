@@ -3,7 +3,7 @@
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
+from launch.substitutions import LaunchConfiguration, PathJoinSubstitution, PythonExpression
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 from ament_index_python.packages import get_package_share_directory
@@ -42,6 +42,8 @@ def generate_launch_description() -> LaunchDescription:
     ])
     return LaunchDescription([
         DeclareLaunchArgument("use_keepout", default_value="true"),
+        DeclareLaunchArgument("patrol_turn_profile", default_value="standard",
+                              choices=["standard", "r3"]),
         DeclareLaunchArgument("experimental_collision_hold", default_value="true"),
         DeclareLaunchArgument("zones_runtime_dir", default_value="runtime/zones"),
         DeclareLaunchArgument("patrol_runtime_dir", default_value="runtime/patrol"),
@@ -72,6 +74,7 @@ def generate_launch_description() -> LaunchDescription:
             launch_arguments={
                 "use_keepout": use_keepout,
                 "experimental_collision_hold": collision_hold,
+                "patrol_turn_profile": LaunchConfiguration("patrol_turn_profile"),
             }.items(),
         ),
         IncludeLaunchDescription(
@@ -79,6 +82,9 @@ def generate_launch_description() -> LaunchDescription:
             launch_arguments={
                 "use_sim_time": "false",
                 "route_execution_mode": route_execution_mode,
+                "preview_patrol_entry": PythonExpression([
+                    "'", LaunchConfiguration("patrol_turn_profile"), "' == 'r3'",
+                ]),
                 "adaptive_dense_leg_max_m": adaptive_dense_leg_max_m,
                 "adaptive_dense_horizon_m": adaptive_dense_horizon_m,
                 "route_progress_pose_max_age_s": route_progress_pose_max_age_s,

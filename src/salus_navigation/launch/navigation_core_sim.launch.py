@@ -41,11 +41,15 @@ def generate_launch_description() -> LaunchDescription:
         ),
     ]
     def launch_nav2_nodes(context):
+        tight_turns = LaunchConfiguration("patrol_turn_profile").perform(context) == "r3"
         observe_controller = experimental_collision_hold.perform(context).lower() == "true"
         return [
             Node(
                 package=package, executable=executable, name=name, output="screen",
                 parameters=params + (
+                    [{"GridBased.minimum_turning_radius": 3.0}]
+                    if name == "planner_server" and tight_turns else []
+                ) + (
                     [{"FollowPath.plugin": "salus_navigation_bt::ObservedRpp"}]
                     if observe_controller and name == "controller_server" else []
                 ),
@@ -56,6 +60,10 @@ def generate_launch_description() -> LaunchDescription:
             for package, executable, name in nodes
         ]
 
+    actions.append(DeclareLaunchArgument(
+        "patrol_turn_profile", default_value="standard", choices=["standard", "r3"],
+        description="Simulation only: override the GridBased planning radius to 3 m with r3.",
+    ))
     actions.append(OpaqueFunction(function=launch_nav2_nodes))
     actions.append(Node(
         package="salus_navigation", executable="nav_observer", name="nav_observer",

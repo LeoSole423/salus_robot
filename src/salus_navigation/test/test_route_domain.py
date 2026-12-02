@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 from salus_navigation.route_model import PreparedRoute, RouteChunk, RouteMission, RoutePhase, RouteWaypoint
 from salus_navigation.route_preparation import (
-    dispatch_yaws, expand, prepare, resolve_yaws, use_curve_tangent_policy,
+    dispatch_yaws, entry_heading_candidates, expand, prepare, resolve_yaws, use_curve_tangent_policy,
 )
 from salus_navigation.route_preparation import validate_inputs
 from salus_navigation.route_anchor import select_anchor
@@ -1348,3 +1348,15 @@ def test_supported_actions_are_accepted_but_unknown_actions_are_rejected():
     base = ([1.0], [2.0], [0.0])
     assert validate_inputs(*base, ['[{"type":"brake_hold","duration_s":1}]'], ["normal"]) == ""
     assert "unsupported" in validate_inputs(*base, ['[{"type":"camera"}]'], ["normal"])
+
+@pytest.mark.parametrize("side", [-1, 1])
+def test_entry_heading_candidates_mirror_the_forward_arc(side):
+    candidates = entry_heading_candidates(
+        51.0 * side, (0.0, 0.0), 0.0, (3.0, 3.0 * side), (3.0, 8.0 * side))
+    assert candidates[0] == 51.0 * side
+    assert candidates[1] == pytest.approx(70.5 * side)
+    assert candidates[-1] == pytest.approx(90.0 * side)
+
+
+def test_entry_heading_candidates_preserve_straight_approach():
+    assert entry_heading_candidates(0.0, (0, 0), 0.0, (5, 0), (10, 0)) == [0.0]

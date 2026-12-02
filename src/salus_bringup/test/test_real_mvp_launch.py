@@ -190,5 +190,6 @@ def test_real_mvp_show_args_does_not_start_devices() -> None:
     assert result.returncode == 0, result.stderr or result.stdout
     for argument in (
         "ntrip_config_path", "fcu_url", "serial_port", "patrol_runtime_dir",
+        "patrol_turn_profile",
     ):
         assert argument in result.stdout

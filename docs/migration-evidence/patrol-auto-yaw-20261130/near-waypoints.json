@@ -1,0 +1,226 @@
+[
+  {
+    "trial": "r3_-1",
+    "outcome": "guard_block",
+    "readback": {
+      "GridBased.minimum_turning_radius": 3.0,
+      "FollowPath.desired_linear_vel": 1.6,
+      "route_execution_mode": "adaptive_dense"
+    },
+    "checkpoints": 0,
+    "max_displacement_m": 0.0,
+    "observed_poses": 569,
+    "poses_outside_synthetic_corridor": 0,
+    "plan_count": 11,
+    "dispatches": [
+      {
+        "input_indices": [
+          4,
+          0,
+          1,
+          2
+        ],
+        "yaws_deg": [
+          -50.63108776509872,
+          -90.00001497625178,
+          -134.85565804113634,
+          135.14434913602392
+        ],
+        "poses_xy": [
+          [
+            3.002041862346232,
+            -2.9874016726389527
+          ],
+          [
+            3.0020405068644322,
+            -7.96640376932919
+          ],
+          [
+            3.0020380120840855,
+            -17.924408060498536
+          ],
+          [
+            -11.99999999968867,
+            -18.000000000113374
+          ]
+        ],
+        "robot_xy": [
+          7.824624259308547e-94,
+          -3.0125748298251155e-64
+        ]
+      }
+    ],
+    "guard_reasons": {
+      "maneuver:WAITING_REPLAN:PLANNER_LOOP": 155,
+      "maneuver:NEEDS_OPERATOR:PLANNER_LOOP": 1
+    }
+  },
+  {
+    "trial": "r3_1",
+    "outcome": "guard_block",
+    "readback": {
+      "GridBased.minimum_turning_radius": 3.0,
+      "FollowPath.desired_linear_vel": 1.6,
+      "route_execution_mode": "adaptive_dense"
+    },
+    "checkpoints": 0,
+    "max_displacement_m": 0.0,
+    "observed_poses": 556,
+    "poses_outside_synthetic_corridor": 0,
+    "plan_count": 12,
+    "dispatches": [
+      {
+        "input_indices": [
+          4,
+          0,
+          1,
+          2
+        ],
+        "yaws_deg": [
+          50.62809461950946,
+          89.99998195428095,
+          135.00000155486032,
+          -134.9999568358818
+        ],
+        "poses_xy": [
+          [
+            3.0020435841870494,
+            2.98740079626441
+          ],
+          [
+            3.002045098284725,
+            7.966402817517519
+          ],
+          [
+            3.0020483427797444,
+            17.924406753852963
+          ],
+          [
+            -12.00819129444426,
+            17.92440104857087
+          ]
+        ],
+        "robot_xy": [
+          2.5983925588547536e-94,
+          -2.6249975180225654e-64
+        ]
+      }
+    ],
+    "guard_reasons": {
+      "maneuver:WAITING_REPLAN:PLANNER_LOOP": 161,
+      "maneuver:NEEDS_OPERATOR:PLANNER_LOOP": 4
+    }
+  },
+  {
+    "trial": "r4_-1",
+    "outcome": "guard_block",
+    "readback": {
+      "GridBased.minimum_turning_radius": 4.0,
+      "FollowPath.desired_linear_vel": 1.6,
+      "route_execution_mode": "adaptive_dense"
+    },
+    "checkpoints": 0,
+    "max_displacement_m": 0.0,
+    "observed_poses": 649,
+    "poses_outside_synthetic_corridor": 0,
+    "plan_count": 12,
+    "dispatches": [
+      {
+        "input_indices": [
+          4,
+          0,
+          1,
+          2
+        ],
+        "yaws_deg": [
+          -50.62808796130169,
+          -90.00001497625178,
+          -134.99999330031275,
+          135.00004764581857
+        ],
+        "poses_xy": [
+          [
+            3.002041862346232,
+            -2.9874016726389527
+          ],
+          [
+            3.0020405068644322,
+            -7.96640376932919
+          ],
+          [
+            3.0020380120840855,
+            -17.924408060498536
+          ],
+          [
+            -12.008149971894454,
+            -17.924415331333876
+          ]
+        ],
+        "robot_xy": [
+          2.2923430632461176e-94,
+          -1.888253153638775e-64
+        ]
+      }
+    ],
+    "guard_reasons": {
+      "maneuver:WAITING_REPLAN:PLANNER_LOOP": 159,
+      "maneuver:NEEDS_OPERATOR:PLANNER_LOOP": 3
+    }
+  },
+  {
+    "trial": "r4_1",
+    "outcome": "guard_block",
+    "readback": {
+      "GridBased.minimum_turning_radius": 4.0,
+      "FollowPath.desired_linear_vel": 1.6,
+      "route_execution_mode": "adaptive_dense"
+    },
+    "checkpoints": 0,
+    "max_displacement_m": 0.0,
+    "observed_poses": 735,
+    "poses_outside_synthetic_corridor": 0,
+    "plan_count": 12,
+    "dispatches": [
+      {
+        "input_indices": [
+          4,
+          0,
+          1,
+          2
+        ],
+        "yaws_deg": [
+          50.64018260819922,
+          89.98819385210594,
+          135.00000155486032,
+          -134.9999568358818
+        ],
+        "poses_xy": [
+          [
+            3.000000000596688,
+            3.0000000000848104
+          ],
+          [
+            3.002045098284725,
+            7.966402817517519
+          ],
+          [
+            3.0020483427797444,
+            17.924406753852963
+          ],
+          [
+            -12.00819129444426,
+            17.92440104857087
+          ]
+        ],
+        "robot_xy": [
+          1.3388538719253417e-93,
+          -1.2412789053076526e-64
+        ]
+      }
+    ],
+    "guard_reasons": {
+      "maneuver:WAITING_REPLAN:PLANNER_LOOP": 157,
+      "maneuver:NEEDS_OPERATOR:PLANNER_LOOP": 5
+    }
+  }
+]

@@ -267,6 +267,9 @@ def generate_launch_description() -> LaunchDescription:
                 description="SOC fallback consumed by structured patrol.",
             ),
             DeclareLaunchArgument(
+                "patrol_turn_profile", default_value="standard", choices=["standard", "r3"],
+            ),
+            DeclareLaunchArgument(
                 "nav2_params_file",
                 default_value=str(
                     Path(get_package_share_directory("salus_navigation"))
@@ -389,6 +392,7 @@ def generate_launch_description() -> LaunchDescription:
                 "navigation_core_sim.launch.py",
                 {"use_sim_time": use_sim_time, "use_keepout": use_keepout,
                  "nav2_params_file": nav2_params_file,
+                 "patrol_turn_profile": LaunchConfiguration("patrol_turn_profile"),
                  "experimental_collision_hold": experimental_collision_hold},
                 condition=IfCondition(PythonExpression([
                     "'", launch_navigation, "'.lower() == 'true' and ",
@@ -403,6 +407,7 @@ def generate_launch_description() -> LaunchDescription:
                     "use_keepout": use_keepout,
                     "obstacle_detection_required": "false",
                     "nav2_params_file": nav2_no_obstacles_params_file,
+                    "patrol_turn_profile": LaunchConfiguration("patrol_turn_profile"),
                 },
                 condition=IfCondition(PythonExpression([
                     "'", launch_navigation, "'.lower() == 'true' and ",
@@ -413,6 +418,9 @@ def generate_launch_description() -> LaunchDescription:
                 "salus_navigation", "route_executor_sim.launch.py", {
                     **common,
                     "route_execution_mode": route_execution_mode,
+                    "preview_patrol_entry": PythonExpression([
+                        "'", LaunchConfiguration("patrol_turn_profile"), "' == 'r3'",
+                    ]),
                     "experimental_waypoint_occupancy_evidence": experimental_collision_hold,
                     "adaptive_dense_leg_max_m": adaptive_dense_leg_max_m,
                     "adaptive_dense_horizon_m": adaptive_dense_horizon_m,
