@@ -50,6 +50,7 @@ async def _serve(node: CockpitRosGateway) -> None:
             await asyncio.sleep(0.25)
     finally:
         await server.stop()
+        await node.stop_background_tasks()
 
 
 def main(args=None) -> None:

@@ -73,6 +73,8 @@ def generate_launch_description() -> LaunchDescription:
     common = {"use_sim_time": use_sim_time}
     return LaunchDescription(
         [
+            DeclareLaunchArgument("enable_remote_link_monitor", default_value="false"),
+            DeclareLaunchArgument("operator_health_url", default_value=""),
             DeclareLaunchArgument("use_sim_time", default_value="true"),
             DeclareLaunchArgument("experimental_collision_hold", default_value="false"),
             DeclareLaunchArgument("incident_recording", default_value="false"),
@@ -218,6 +220,9 @@ def generate_launch_description() -> LaunchDescription:
                 description="Enable dynamic GeoJSON keepout costmap filters.",
             ),
             DeclareLaunchArgument(
+                "remote_stop_state_file", default_value="runtime/control/sim-remote-stop.state",
+            ),
+            DeclareLaunchArgument(
                 "zones_runtime_dir",
                 default_value="runtime/zones",
                 description="Runtime directory for the dynamic keepout mask.",
@@ -313,6 +318,7 @@ def generate_launch_description() -> LaunchDescription:
                 {
                     **common,
                     "command_input_mode": command_input_mode,
+                    "remote_stop_state_file": LaunchConfiguration("remote_stop_state_file"),
                     "sim_sensor_profile": sim_sensor_profile,
                     "sim_sensor_seed": sim_sensor_seed,
                 },
@@ -444,11 +450,20 @@ def generate_launch_description() -> LaunchDescription:
                 common,
                 condition=IfCondition(launch_web),
             ),
+            Node(
+                package="salus_control", executable="remote_link_monitor",
+                condition=IfCondition(LaunchConfiguration("enable_remote_link_monitor")),
+                parameters=[{"operator_health_url": ParameterValue(
+                    LaunchConfiguration("operator_health_url"), value_type=str
+                )}],
+            ),
             _include(
                 "salus_web",
                 "web_bridge.launch.py",
                 {
                     "ws_port": web_ws_port,
+                    "enable_remote_stop": "true",
+                    "enable_remote_link_resume": LaunchConfiguration("enable_remote_link_monitor"),
                     "history_path": LaunchConfiguration("web_history_path"),
                     "incident_root": LaunchConfiguration("incident_root"),
                     "recordings_config": LaunchConfiguration("recordings_config"),

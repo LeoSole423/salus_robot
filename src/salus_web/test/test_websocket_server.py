@@ -93,6 +93,15 @@ async def _server_scenario() -> None:
             initial = json.loads(await asyncio.wait_for(first.recv(), 2.0))
             assert initial["control_locked"] is True
 
+            await first.send(json.dumps({
+                "op": "activate_remote_stop", "client_req_id": "stop-locked",
+            }))
+            stop_ack = await _receive_until(
+                first, lambda item: item.get("client_req_id") == "stop-locked"
+            )
+            assert stop_ack["ok"] is True
+
+
             await first.send("{")
             invalid = json.loads(await asyncio.wait_for(first.recv(), 2.0))
             assert invalid["error_code"] == "invalid_json"
@@ -138,6 +147,13 @@ async def _server_scenario() -> None:
                     second, lambda item: item.get("client_req_id") == "goal-2"
                 )
                 assert rejected["error_code"] == "CONTROL_OWNED"
+                await second.send(json.dumps({
+                    "op": "activate_remote_stop", "client_req_id": "stop-without-lease",
+                }))
+                stop_ack = await _receive_until(
+                    second, lambda item: item.get("client_req_id") == "stop-without-lease"
+                )
+                assert stop_ack["ok"] is True
     finally:
         await server.stop()
 
@@ -195,6 +211,7 @@ async def _nav_live_scenario() -> None:
                     ("set_control_lock", "nav-lock"),
                     ("cancel_goal", "nav-cancel"),
                     ("brake", "nav-brake"),
+                    ("activate_remote_stop", "nav-stop"),
                 ):
                     fields = {"locked": False} if operation == "set_control_lock" else {}
                     await nav_live.send(json.dumps({
@@ -212,7 +229,7 @@ async def _nav_live_scenario() -> None:
                     "get_nav_snapshot"
                 ) == 1
                 assert not any(
-                    request.op in {"set_control_lock", "cancel_goal", "brake"}
+                    request.op in {"set_control_lock", "cancel_goal", "brake", "activate_remote_stop"}
                     for request in gateway.dispatched
                 )
 

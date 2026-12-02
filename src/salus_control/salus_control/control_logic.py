@@ -69,6 +69,13 @@ def safe_command() -> DesiredCommand:
     )
 
 
+def apply_link_loss_pause(command: DesiredCommand, *, paused: bool) -> DesiredCommand:
+    """Keep stop and braking requests authoritative during a link-loss pause."""
+    if not paused or command.estop or command.brake_pct > 0:
+        return command
+    return safe_command()
+
+
 def _compute_ackermann_steer_command(
     *,
     linear_x: float,

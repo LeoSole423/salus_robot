@@ -17,6 +17,10 @@ esac
 SALUS_ZONES_RUNTIME_DIR="${SALUS_ZONES_RUNTIME_DIR:-runtime/zones}"
 SALUS_PATROL_RUNTIME_DIR="${SALUS_PATROL_RUNTIME_DIR:-/ros2_ws/log/runtime/patrol}"
 SALUS_WEB_ROUTES_FILE="${SALUS_WEB_ROUTES_FILE:-/ros2_ws/state/web/routes.json}"
+SALUS_ENABLE_REMOTE_LINK_MONITOR="${SALUS_ENABLE_REMOTE_LINK_MONITOR:-false}"
+SALUS_OPERATOR_HEALTH_URL="${SALUS_OPERATOR_HEALTH_URL:-}"
+SALUS_ENABLE_UART_REMOTE_STOP="${SALUS_ENABLE_UART_REMOTE_STOP:-false}"
+SALUS_REMOTE_STOP_STATE_FILE="${SALUS_REMOTE_STOP_STATE_FILE:-/ros2_ws/state/control/remote-stop.state}"
 SALUS_CAMERA_HOST="${SALUS_CAMERA_HOST:-${CAMERA_HOST:-}}"
 SALUS_CAMERA_PORT="${SALUS_CAMERA_PORT:-${CAMERA_PORT:-0}}"
 SALUS_CAMERA_CHANNEL="${SALUS_CAMERA_CHANNEL:-${CAMERA_CHANNEL:-0}}"
@@ -62,4 +66,9 @@ exec "${runtime_exec}" "${runtime_args[@]}" -- \
     camera_host:=${SALUS_CAMERA_HOST} \
     camera_port:=${SALUS_CAMERA_PORT} \
     camera_channel:=${SALUS_CAMERA_CHANNEL} \
-    camera_presets_file:=${SALUS_CAMERA_PRESETS_FILE}"
+    camera_presets_file:=${SALUS_CAMERA_PRESETS_FILE} \
+    \"\$@\"" salus-real-launch \
+    "enable_remote_link_monitor:=${SALUS_ENABLE_REMOTE_LINK_MONITOR}" \
+    "operator_health_url:=${SALUS_OPERATOR_HEALTH_URL}" \
+    "enable_uart_remote_stop:=${SALUS_ENABLE_UART_REMOTE_STOP}" \
+    "remote_stop_state_file:=${SALUS_REMOTE_STOP_STATE_FILE}"

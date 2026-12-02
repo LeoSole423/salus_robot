@@ -2,6 +2,8 @@ import json
 import math
 from pathlib import Path
 
+import pytest
+
 from salus_interfaces.srv import CameraPtzState
 from salus_web.protocol import parse_request, validate_request
 from salus_web.ros_gateway import build_ros_request
@@ -188,3 +190,201 @@ def test_camera_auxiliary_requests_preserve_lens_and_stop_command():
     assert start.use_sweep_range and (start.sweep_min_deg, start.sweep_max_deg) == (-25, 40)
     state = build_ros_request(_request({"op": "get_camera_features"}))
     assert state.command == CameraFeatures.Request.STATE
+
+
+def test_remote_stop_reports_controller_acceptance_and_disabled_state() -> None:
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from std_srvs.srv import Trigger
+    from salus_web.ros_gateway import CockpitRosGateway
+
+    request = _request({"op": "activate_remote_stop", "client_req_id": "stop"})
+    for enabled, accepted, code in [
+        (False, False, "REMOTE_STOP_UNAVAILABLE"),
+        (True, False, "REMOTE_STOP_REJECTED"),
+        (True, True, None),
+    ]:
+        call = AsyncMock(return_value=Trigger.Response(success=accepted, message="controller response"))
+        async def scenario():
+            from unittest.mock import Mock
+
+            started = asyncio.Event()
+            release = asyncio.Event()
+
+            async def cancel():
+                started.set()
+                await release.wait()
+                return {"cancel_route": "SERVICE_TIMEOUT"}
+
+            gateway = SimpleNamespace(
+                _remote_stop_enabled=enabled, _call=call,
+                _remote_stop_transition=asyncio.Lock(),
+                _remote_stop_cancellation=None,
+                _remote_stop_status=lambda: "stopping",
+                _remote_stop_cancel_task=None, _cancel_remote_stop_motion=AsyncMock(side_effect=cancel),
+                _emit=Mock(),
+            )
+            gateway._finish_remote_stop_cancellation = lambda: (
+                CockpitRosGateway._finish_remote_stop_cancellation(gateway)
+            )
+            gateway._start_remote_stop_cancellation = lambda: (
+                CockpitRosGateway._start_remote_stop_cancellation(gateway)
+            )
+            gateway._dispatch_remote_stop = lambda request: (
+                CockpitRosGateway._dispatch_remote_stop(gateway, request)
+            )
+            response, = await CockpitRosGateway.dispatch(gateway, request)
+            assert response["ok"] is accepted
+            assert response["client_req_id"] == "stop"
+            assert response.get("error_code") == code
+            if not enabled:
+                call.assert_not_awaited()
+            else:
+                call.assert_awaited_once_with("activate_remote_stop", Trigger.Request())
+            if not accepted:
+                assert gateway._remote_stop_cancel_task is None
+                return
+
+            await asyncio.wait_for(started.wait(), 1)
+            assert gateway._remote_stop_cancellation == {"status": "pending"}
+            assert not gateway._remote_stop_cancel_task.done()
+            gateway._emit.assert_not_called()
+            retry, = await CockpitRosGateway.dispatch(gateway, request)
+            assert retry["ok"] is True
+            release.set()
+            await gateway._remote_stop_cancel_task
+            gateway._cancel_remote_stop_motion.assert_awaited_once()
+            gateway._emit.assert_called_once_with({
+                "op": "remote_stop_cancellation",
+                "status": "failed",
+                "cancellation_failures": {"cancel_route": "SERVICE_TIMEOUT"},
+            })
+
+        asyncio.run(scenario())
+
+
+def test_remote_stop_cancels_producers_before_final_goal_even_after_timeout():
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from salus_web.ros_gateway import CockpitRosGateway, RosGatewayError
+
+    success = SimpleNamespace(ok=True)
+    call = AsyncMock(side_effect=[
+        RosGatewayError("SERVICE_TIMEOUT", "patrol timeout"), success, success, success,
+    ])
+    failures = asyncio.run(CockpitRosGateway._cancel_remote_stop_motion(
+        SimpleNamespace(_call=call),
+    ))
+    assert failures == {"cancel_patrol": "SERVICE_TIMEOUT"}
+    assert [entry.args[0] for entry in call.await_args_list] == [
+        "cancel_patrol", "cancel_route", "cancel_goal", "set_manual_mode",
+    ]
+    assert call.await_args_list[-1].args[1].enabled is False
+
+
+def test_rearm_rechecks_navigation_and_requires_its_terminal_state():
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from salus_interfaces.srv import GetNavState, GetPatrolMissionState, GetRouteMissionState
+    from std_srvs.srv import Trigger
+    from salus_web.ros_gateway import CockpitRosGateway
+
+    async def scenario():
+        nav = GetNavState.Response(ok=True, goal_active=True)
+        async def call(operation, _request):
+            return {
+                "get_nav_state": nav,
+                "get_route_state": GetRouteMissionState.Response(ok=True),
+                "get_patrol_state": GetPatrolMissionState.Response(ok=True),
+                "rearm_remote_stop": Trigger.Response(success=True),
+            }[operation]
+        gateway = SimpleNamespace(
+            _remote_stop_enabled=True, _remote_stop_active=True,
+            _remote_stop_cancellation={"status": "completed"},
+            _remote_stop_status=lambda: "rearm_available",
+            _remote_stop_transition=asyncio.Lock(), _call=AsyncMock(side_effect=call),
+        )
+        request = _request({"op": "rearm_remote_stop"})
+        rejected = await CockpitRosGateway._dispatch_remote_stop(gateway, request)
+        assert rejected["error_code"] == "MOTION_NOT_NEUTRAL"
+        assert all(entry.args[0] != "rearm_remote_stop" for entry in gateway._call.await_args_list)
+        nav.goal_active = False
+        accepted = await CockpitRosGateway._dispatch_remote_stop(gateway, request)
+        assert accepted["ok"]
+        assert not gateway._remote_stop_active
+
+    asyncio.run(scenario())
+
+
+def test_remote_stop_reports_brake_and_standstill_independently():
+    import threading
+    import time
+    from types import SimpleNamespace
+
+    from salus_web.ros_gateway import CockpitRosGateway
+
+    drive = {
+        "fresh": True, "ready": True, "estop": True, "brake_applied_pct": 0,
+        "speed_valid": True, "speed_mps_measured": 0.4,
+    }
+    gateway = SimpleNamespace(
+        _remote_stop_active=True, _cache={"drive_telemetry": drive},
+        _lock=threading.Lock(), _drive_telemetry_received_at=time.monotonic(),
+        _remote_stop_cancellation={"status": "pending"},
+    )
+    assert CockpitRosGateway._remote_stop_status(gateway) == "stopping"
+    drive["brake_applied_pct"] = 100
+    assert CockpitRosGateway._remote_stop_status(gateway) == "braking"
+    drive["speed_mps_measured"] = 0.0
+    assert CockpitRosGateway._remote_stop_status(gateway) == "stopped"
+    gateway._remote_stop_cancellation["status"] = "completed"
+    assert CockpitRosGateway._remote_stop_status(gateway) == "rearm_available"
+    gateway._drive_telemetry_received_at -= 2
+    assert CockpitRosGateway._remote_stop_status(gateway) == "unknown"
+
+
+def test_resume_remote_link_rolls_back_a_partial_release():
+    import asyncio
+    import threading
+    import time
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from salus_interfaces.srv import GetNavState, GetRouteMissionState
+    from std_srvs.srv import Trigger
+    from salus_web.ros_gateway import CockpitRosGateway, RosGatewayError
+
+    async def scenario():
+        success = Trigger.Response(success=True)
+        call = AsyncMock(side_effect=[
+            GetNavState.Response(ok=True),
+            GetRouteMissionState.Response(ok=True, paused=True),
+            success, success, Trigger.Response(message="patrol unavailable"), success,
+        ])
+        gateway = SimpleNamespace(
+            _remote_link_enabled=True, _remote_link_paused=True,
+            _remote_stop_enabled=False, _remote_stop_active=False,
+            _remote_link_lock=asyncio.Lock(), _remote_link_status=lambda: "resume_available",
+            _lock=threading.Lock(), _drive_telemetry_received_at=time.monotonic(),
+            _cache={"drive_telemetry": {
+                "ready": True, "fresh": True, "speed_valid": True, "speed_mps_measured": 0.0,
+            }},
+            _call=call,
+        )
+        request = _request({"op": "resume_remote_link", "client_req_id": "resume-1"})
+        with pytest.raises(RosGatewayError, match="patrol unavailable"):
+            await CockpitRosGateway._resume_remote_link(gateway, request)
+        assert [entry.args[0] for entry in call.await_args_list] == [
+            "get_nav_state", "get_route_state", "set_remote_link_paused",
+            "release_remote_link_nav", "resume_remote_link_patrol", "set_remote_link_paused",
+        ]
+        assert not call.await_args_list[2].args[1].data
+        assert call.await_args_list[-1].args[1].data
+
+    asyncio.run(scenario())

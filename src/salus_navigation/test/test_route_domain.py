@@ -1360,3 +1360,19 @@ def test_entry_heading_candidates_mirror_the_forward_arc(side):
 
 def test_entry_heading_candidates_preserve_straight_approach():
     assert entry_heading_candidates(0.0, (0, 0), 0.0, (5, 0), (10, 0)) == [0.0]
+
+
+def test_link_resume_preserves_route_checkpoint_and_loop_iteration():
+    from salus_navigation.route_model import RouteMission, RoutePhase
+    from salus_navigation.route_state_machine import resume_after_link_loss
+
+    mission = RouteMission(
+        phase=RoutePhase.PAUSED, target_index=7, reached=6, loop_iteration=2,
+        pause_reason="ROUTE_REMOTE_LINK_PAUSED",
+    )
+    assert resume_after_link_loss(mission)
+    assert mission.phase is RoutePhase.ACTIVE
+    assert (mission.target_index, mission.reached, mission.loop_iteration) == (7, 6, 2)
+    assert not resume_after_link_loss(mission)
+    mission.phase, mission.pause_reason = RoutePhase.PAUSED, "manual takeover"
+    assert not resume_after_link_loss(mission)

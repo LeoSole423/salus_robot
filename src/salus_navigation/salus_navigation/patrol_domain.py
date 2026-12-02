@@ -87,6 +87,7 @@ class PatrolState:
     return_reason: str = ""
     low_battery_active: bool = False
     pause_reason: str = ""
+    phase_before_link_pause: PatrolPhase | None = None
 
     @property
     def active(self) -> bool:
@@ -284,6 +285,19 @@ class PatrolMachine:
     def pause(self, reason: str) -> None:
         if self.state.active:
             self.state.phase, self.state.pause_reason = PatrolPhase.PAUSED, reason
+
+    def pause_for_link_loss(self) -> None:
+        if self.state.active:
+            self.state.phase_before_link_pause = self.state.phase
+            self.pause("remote link timeout")
+
+    def resume_after_link_loss(self) -> bool:
+        phase = self.state.phase_before_link_pause
+        if self.state.phase is not PatrolPhase.PAUSED or phase is None:
+            return False
+        self.state.phase, self.state.pause_reason = phase, ""
+        self.state.phase_before_link_pause = None
+        return True
 
     def abort(self, reason: str) -> None:
         self.state.phase, self.state.pause_reason = PatrolPhase.ABORTED, reason

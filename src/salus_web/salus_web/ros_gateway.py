@@ -33,8 +33,8 @@ from rclpy.qos import (
 from nav_msgs.msg import Odometry
 from rosidl_runtime_py.convert import message_to_ordereddict
 from sensor_msgs.msg import BatteryState, LaserScan, NavSatFix
-from std_msgs.msg import String
-from std_srvs.srv import Trigger
+from std_msgs.msg import Bool, String
+from std_srvs.srv import SetBool, Trigger
 
 from salus_interfaces.msg import (
     BatteryMissionGuard,
@@ -288,6 +288,9 @@ class CockpitRosGateway(Node):
         self.declare_parameter("ws_host", "0.0.0.0")
         self.declare_parameter("ws_port", 8766)
         self.declare_parameter("enable_control_lock", True)
+        self._remote_stop_enabled = bool(
+            self.declare_parameter("enable_remote_stop", False).value
+        )
         self.declare_parameter("control_lock_start_locked", True)
         self.declare_parameter("control_lock_heartbeat_timeout_s", 2.5)
         self.declare_parameter("client_queue_capacity", 64)
@@ -369,6 +372,19 @@ class CockpitRosGateway(Node):
         # this process lifetime; the legacy text topic is only a migration
         # fallback and must never roll the UI back to an inferred status.
         self._typed_rtk_status_received = False
+        self._remote_link_enabled = bool(self.declare_parameter("enable_remote_link_resume", False).value)
+        self._remote_link_lock = asyncio.Lock()
+        self._remote_link_paused = False
+        self._remote_link_connected_at = float("-inf")
+        if self._remote_link_enabled:
+            link_qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+            self.create_subscription(Bool, "/salus/remote_link_connected", self._on_remote_link, link_qos)
+            self.create_subscription(Bool, "/salus/remote_link_pause_due", self._on_remote_link_paused, link_qos)
+        self._remote_stop_active = False
+        self._remote_stop_transition = asyncio.Lock()
+        self._drive_telemetry_received_at = float("-inf")
+        self._remote_stop_cancel_task: asyncio.Task[None] | None = None
+        self._remote_stop_cancellation: dict[str, Any] | None = None
         self._broadcast: Callable[[dict[str, Any]], None] | None = None
 
         history_path = str(self.get_parameter("history_path").value)
@@ -524,6 +540,19 @@ class CockpitRosGateway(Node):
                 CameraPtzState, "/camara/camera_ptz_state"
             ),
         }
+        if self._remote_stop_enabled:
+            for operation in ("activate_remote_stop", "rearm_remote_stop", "get_remote_stop"):
+                self._service_clients[operation] = self.create_client(
+                    Trigger, f"/salus_controller/{operation}"
+                )
+
+        if self._remote_link_enabled:
+            self._service_clients.update({
+                "set_remote_link_paused": self.create_client(SetBool, "/salus_remote_link_monitor/set_paused"),
+                "release_remote_link_nav": self.create_client(Trigger, "/nav_command_server/release_remote_link_pause"),
+                "resume_remote_link_patrol": self.create_client(Trigger, "/patrol_mission_coordinator/resume_remote_link"),
+                "resume_remote_link_route": self.create_client(Trigger, "/route_executor/resume_remote_link"),
+            })
 
         self._recordings = None
         self._recording_futures = None
@@ -613,10 +642,35 @@ class CockpitRosGateway(Node):
                 if name in nav:
                     payload[name] = nav[name]
         payload["ok"] = True
+        if self._remote_link_enabled:
+            payload["remote_link_status"] = self._remote_link_status()
+        payload["remote_stop_enabled"] = self._remote_stop_enabled
+        if self._remote_stop_enabled:
+            try:
+                await self._restore_remote_stop()
+            except RosGatewayError:
+                payload["remote_stop_status"] = "unknown"
+            else:
+                payload["remote_stop_status"] = self._remote_stop_status()
+        if self._remote_stop_cancellation is not None:
+            payload["remote_stop_cancellation"] = deepcopy(self._remote_stop_cancellation)
         return payload
 
     async def dispatch(self, request: OperatorRequest) -> Iterable[dict[str, Any]]:
         try:
+            if request.op in {"activate_remote_stop", "rearm_remote_stop"}:
+                return [await self._dispatch_remote_stop(request)]
+            if self._remote_stop_enabled and self._remote_stop_active and request.op in {
+                "set_goal_ll", "set_route_ll", "set_patrol_ll", "request_return_home",
+                "set_manual_cmd", "set_manual_mode",
+            }:
+                return [ack(request, ok=False, error_code="REMOTE_STOP_ACTIVE")]
+            if request.op == "resume_remote_link":
+                return [await self._resume_remote_link(request)]
+            if (getattr(self, "_remote_link_enabled", False)
+                    and (self._remote_link_paused or self._remote_link_lock.locked())
+                    and request.op in {"set_goal_ll", "set_route_ll", "set_patrol_ll", "request_return_home"}):
+                return [ack(request, ok=False, error_code="REMOTE_LINK_PAUSED")]
             if request.op in {"history_list", "history_patrol"}:
                 if not self._history:
                     return [ack(request, ok=False, error="Historial no configurado en el robot")]
@@ -711,6 +765,165 @@ class CockpitRosGateway(Node):
                 error=str(error),
                 error_code="INVALID_REQUEST",
             )]
+
+    def _on_remote_link(self, message: Bool) -> None:
+        self._remote_link_connected_at = time.monotonic() if message.data else float("-inf")
+
+    def _on_remote_link_paused(self, message: Bool) -> None:
+        self._remote_link_paused = message.data
+
+    def _remote_link_status(self) -> str:
+        if self._remote_link_lock.locked():
+            return "resuming"
+        if not self._remote_link_paused:
+            return "idle"
+        return "resume_available" if time.monotonic() - self._remote_link_connected_at < 8.0 else "paused"
+
+    async def _resume_remote_link(self, request: OperatorRequest) -> dict[str, Any]:
+        if not self._remote_link_enabled or self._remote_link_status() != "resume_available":
+            return ack(request, ok=False, error_code="LINK_RESUME_NOT_READY")
+        async with self._remote_link_lock:
+            if self._remote_stop_enabled:
+                await self._restore_remote_stop()
+            if self._remote_stop_active:
+                return ack(request, ok=False, error_code="REMOTE_STOP_ACTIVE")
+
+            nav, route = await asyncio.gather(
+                self._call("get_nav_state", GetNavState.Request()),
+                self._call("get_route_state", GetRouteMissionState.Request()),
+            )
+            if not nav.ok or nav.goal_active or nav.manual_enabled or not route.ok or not route.paused:
+                return ack(request, ok=False, error_code="LINK_RESUME_NOT_READY")
+            with self._lock:
+                drive = dict(self._cache.get("drive_telemetry", {}))
+                age = time.monotonic() - self._drive_telemetry_received_at
+            speed = drive.get("speed_mps_measured")
+            if not (age < 1.0 and drive.get("ready") and drive.get("fresh")
+                    and drive.get("speed_valid") and not drive.get("estop")
+                    and isinstance(speed, (int, float)) and abs(speed) <= 0.02):
+                return ack(request, ok=False, error_code="MOTION_NOT_NEUTRAL")
+
+            try:
+                result = await self._call("set_remote_link_paused", SetBool.Request(data=False))
+                if not result.success:
+                    return ack(request, ok=False, error=result.message, error_code="LINK_RESUME_NOT_READY")
+                for operation in ("release_remote_link_nav", "resume_remote_link_patrol", "resume_remote_link_route"):
+                    if self._remote_stop_active:
+                        raise RosGatewayError("REMOTE_STOP_ACTIVE", "Remote stop is active")
+                    result = await self._call(operation, Trigger.Request())
+                    if not result.success:
+                        raise RosGatewayError("LINK_RESUME_FAILED", result.message)
+            except (RosGatewayError, asyncio.CancelledError):
+                self._remote_link_paused = True
+                await self._call("set_remote_link_paused", SetBool.Request(data=True))
+                raise
+            return ack(request, ok=True)
+
+    async def _restore_remote_stop(self) -> None:
+        if self._remote_stop_active:
+            return
+        async with self._remote_stop_transition:
+            if self._remote_stop_active:
+                return
+            result = await self._call("get_remote_stop", Trigger.Request())
+            if result.success:
+                self._remote_stop_active = True
+                self._start_remote_stop_cancellation()
+
+    def _start_remote_stop_cancellation(self) -> None:
+        if self._remote_stop_cancel_task is None or self._remote_stop_cancel_task.done():
+            self._remote_stop_cancellation = {"status": "pending"}
+            self._remote_stop_cancel_task = asyncio.create_task(self._finish_remote_stop_cancellation())
+
+    def _remote_stop_status(self) -> str:
+        if not self._remote_stop_active:
+            return "idle"
+        with self._lock:
+            drive = dict(self._cache.get("drive_telemetry", {}))
+            age = time.monotonic() - self._drive_telemetry_received_at
+        if not (age <= 1.0 and drive.get("fresh") and drive.get("ready")):
+            return "unknown"
+        if not (drive.get("estop") and drive.get("brake_applied_pct", 0) > 0):
+            return "stopping"
+        speed = drive.get("speed_mps_measured")
+        if not (drive.get("speed_valid") and isinstance(speed, (float, int))
+                and math.isfinite(speed) and abs(speed) <= 0.02):
+            return "braking"
+        cancellation = self._remote_stop_cancellation or {}
+        if cancellation.get("status") == "completed":
+            return "rearm_available"
+        return "cancel_failed" if cancellation.get("status") == "failed" else "stopped"
+
+    async def _dispatch_remote_stop(self, request: OperatorRequest) -> dict[str, Any]:
+        if not self._remote_stop_enabled:
+            return ack(request, ok=False, error_code="REMOTE_STOP_UNAVAILABLE")
+        cancellation = self._remote_stop_cancellation if request.op == "rearm_remote_stop" else None
+        if request.op == "rearm_remote_stop":
+            if self._remote_stop_status() != "rearm_available":
+                return ack(request, ok=False, error_code="REARM_NOT_READY")
+            nav, route, patrol = await asyncio.gather(
+                self._call("get_nav_state", GetNavState.Request()),
+                self._call("get_route_state", GetRouteMissionState.Request()),
+                self._call("get_patrol_state", GetPatrolMissionState.Request()),
+            )
+            if (not nav.ok or nav.goal_active or nav.manual_enabled
+                    or nav.manual_linear_x_cmd != 0.0 or nav.manual_angular_z_cmd != 0.0
+                    or not route.ok or route.active or route.paused
+                    or not patrol.ok or patrol.active or patrol.preparation_status == "preparing"):
+                return ack(request, ok=False, error_code="MOTION_NOT_NEUTRAL")
+        async with self._remote_stop_transition:
+            if request.op == "rearm_remote_stop" and (
+                cancellation is not self._remote_stop_cancellation
+                or self._remote_stop_status() != "rearm_available"
+            ):
+                return ack(request, ok=False, error_code="REARM_NOT_READY")
+            result = await self._call(request.op, Trigger.Request())
+            if not result.success:
+                return ack(request, ok=False, error=result.message, error_code="REMOTE_STOP_REJECTED")
+
+            self._remote_stop_active = request.op == "activate_remote_stop"
+            if not self._remote_stop_active:
+                self._remote_stop_cancellation = None
+            else:
+                self._start_remote_stop_cancellation()
+            return ack(request, ok=True, remote_stop_status=self._remote_stop_status())
+
+    async def _finish_remote_stop_cancellation(self) -> None:
+        try:
+            failures = await self._cancel_remote_stop_motion()
+        except Exception as error:
+            self.get_logger().error(f"Remote stop cancellation failed: {error}")
+            failures = {"gateway": "GATEWAY_FAILURE"}
+        result = {
+            "status": "failed" if failures else "completed",
+            "cancellation_failures": failures,
+        }
+        self._remote_stop_cancellation = result
+        self._emit({"op": "remote_stop_cancellation", **result})
+
+    async def stop_background_tasks(self) -> None:
+        task = self._remote_stop_cancel_task
+        if task is not None and not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    async def _cancel_remote_stop_motion(self) -> dict[str, str]:
+        """Stop mission producers before cancelling the final Nav2 goal."""
+        failures = {}
+        operations = (
+            ("cancel_patrol", CancelPatrolMission.Request()),
+            ("cancel_route", CancelRouteMission.Request()),
+            ("cancel_goal", CancelNavGoal.Request()),
+            ("set_manual_mode", SetManualMode.Request(enabled=False)),
+        )
+        for operation, request in operations:
+            try:
+                response = await self._call(operation, request)
+                if not response.ok:
+                    failures[operation] = response.error or "Cancellation rejected"
+            except RosGatewayError as error:
+                failures[operation] = error.code
+        return failures
 
     async def _dispatch_service(self, request: OperatorRequest) -> dict[str, Any]:
         ros_request = build_ros_request(request)
@@ -876,6 +1089,9 @@ class CockpitRosGateway(Node):
                 f"{loop.time() - started_at:.3f}s"
             )
             return result
+        except asyncio.CancelledError:
+            ros_future.cancel()
+            raise
         except asyncio.TimeoutError as error:
             ros_future.cancel()
             self.get_logger().warning(
@@ -991,6 +1207,7 @@ class CockpitRosGateway(Node):
         values = _message_dict(message)
         with self._lock:
             self._cache["drive_telemetry"] = values
+            self._drive_telemetry_received_at = time.monotonic()
         if self._telemetry_profile == "full":
             self._emit({"op": "drive_telemetry", **values})
         else:

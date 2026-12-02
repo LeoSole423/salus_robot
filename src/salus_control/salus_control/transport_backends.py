@@ -29,17 +29,19 @@ class UartTransportBackend:
         )
 
     def start(self) -> None:
-        self._client.start()
+        self._client.start(preserve_estop=True)
 
     def stop(self) -> None:
-        self._client.stop()
+        self._client.stop(preserve_estop=True)
 
     def apply_command(self, cmd: DesiredCommand) -> None:
-        self._client.set_drive_enabled(bool(cmd.drive_enabled))
-        self._client.set_estop(bool(cmd.estop))
-        self._client.set_speed_mps(float(cmd.speed_mps))
-        self._client.set_steer_pct(int(cmd.steer_pct))
-        self._client.set_brake_pct(int(cmd.brake_pct))
+        self._client.apply_drive_command(
+            drive_enabled=bool(cmd.drive_enabled),
+            estop=bool(cmd.estop),
+            speed_mps=float(cmd.speed_mps),
+            steer_pct=int(cmd.steer_pct),
+            brake_pct=int(cmd.brake_pct),
+        )
 
     def get_latest_telemetry(self):
         return self._client.get_latest_telemetry()

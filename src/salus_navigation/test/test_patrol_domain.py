@@ -194,3 +194,29 @@ def test_phase_roles_compose_with_legacy_pair_without_softening_home():
 
     assert [point.input_index for point in home_chunk.waypoints] == [3, 9]
     assert home_chunk.waypoints[-1].role == "hard"
+
+
+def test_link_pause_retains_return_home_phase_and_the_selected_exit():
+    machine = PatrolMachine(spec(), "mission")
+    machine.start(at_home=False)
+    machine.goal_succeeded()
+    machine.latch_battery_return(at_home=False)
+    selected_exit = machine.state.return_exit
+    machine.goal_succeeded(selected_exit.loop_index)
+    machine.pause_for_link_loss()
+    machine.pause_for_link_loss()
+    assert machine.state.phase is PatrolPhase.PAUSED
+    assert machine.resume_after_link_loss()
+    assert machine.state.phase is PatrolPhase.RETURN_HOME
+    assert machine.state.return_exit == selected_exit
+    assert machine.state.low_battery_active
+    assert not machine.resume_after_link_loss()
+
+
+def test_link_resume_does_not_release_a_pause_from_another_cause():
+    machine = PatrolMachine(spec(), "mission")
+    machine.start(at_home=False)
+    machine.pause("manual takeover")
+    machine.pause_for_link_loss()
+    assert not machine.resume_after_link_loss()
+    assert machine.state.phase is PatrolPhase.PAUSED

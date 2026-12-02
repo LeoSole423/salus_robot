@@ -72,6 +72,13 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument("patrol_turn_profile", default_value="standard",
                               choices=["standard", "r3"]),
         DeclareLaunchArgument("experimental_collision_hold", default_value="true"),
+        DeclareLaunchArgument("enable_uart_remote_stop", default_value="false"),
+        DeclareLaunchArgument("enable_remote_link_monitor", default_value="false"),
+        DeclareLaunchArgument("operator_health_url", default_value=""),
+        DeclareLaunchArgument(
+            "remote_stop_state_file",
+            default_value="/ros2_ws/state/control/remote-stop.state",
+        ),
         DeclareLaunchArgument("zones_runtime_dir", default_value="runtime/zones"),
         DeclareLaunchArgument("patrol_runtime_dir", default_value="runtime/patrol"),
         DeclareLaunchArgument(
@@ -96,6 +103,13 @@ def generate_launch_description() -> LaunchDescription:
             "camera_presets_file",
             default_value="/ros2_ws/log/runtime/camera/presets.json",
         ),
+        Node(
+            package="salus_control", executable="remote_link_monitor",
+            condition=IfCondition(LaunchConfiguration("enable_remote_link_monitor")),
+            parameters=[{"operator_health_url": ParameterValue(
+                LaunchConfiguration("operator_health_url"), value_type=str
+            )}],
+        ),
         _include("salus_description", "description_real.launch.py", {}),
         _include(
             "salus_bringup",
@@ -114,7 +128,11 @@ def generate_launch_description() -> LaunchDescription:
         _include(
             "salus_control",
             "control_real_uart.launch.py",
-            {"serial_port": serial_port},
+            {
+                "serial_port": serial_port,
+                "enable_uart_remote_stop": LaunchConfiguration("enable_uart_remote_stop"),
+                "remote_stop_state_file": LaunchConfiguration("remote_stop_state_file"),
+            },
         ),
         _include(
             "salus_localization",
@@ -155,6 +173,8 @@ def generate_launch_description() -> LaunchDescription:
             "salus_web",
             "web_bridge.launch.py",
             {
+                "enable_remote_stop": LaunchConfiguration("enable_uart_remote_stop"),
+                "enable_remote_link_resume": LaunchConfiguration("enable_remote_link_monitor"),
                 "history_path": LaunchConfiguration("web_history_path"),
                 "incident_root": LaunchConfiguration("incident_root"),
                 "routes_file": LaunchConfiguration("web_routes_file"),

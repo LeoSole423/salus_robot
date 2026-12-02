@@ -10,6 +10,7 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 
 
 def generate_launch_description() -> LaunchDescription:
@@ -18,6 +19,8 @@ def generate_launch_description() -> LaunchDescription:
         [
             DeclareLaunchArgument("serial_port", default_value="auto"),
             DeclareLaunchArgument("battery_source", default_value="external"),
+            DeclareLaunchArgument("enable_uart_remote_stop", default_value="false"),
+            DeclareLaunchArgument("remote_stop_state_file", default_value=""),
             Node(
                 package="salus_control",
                 executable="controller_server_node",
@@ -27,6 +30,10 @@ def generate_launch_description() -> LaunchDescription:
                     {
                         "use_sim_time": False,
                         "transport_backend": "uart",
+                        "enable_uart_remote_stop": ParameterValue(
+                            LaunchConfiguration("enable_uart_remote_stop"), value_type=bool
+                        ),
+                        "remote_stop_state_file": LaunchConfiguration("remote_stop_state_file"),
                         "battery_source": LaunchConfiguration("battery_source"),
                         "command_input_mode": "legacy_cmd_vel",
                         "serial_port": serial_port,

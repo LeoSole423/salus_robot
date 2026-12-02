@@ -22,6 +22,7 @@ from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from robot_localization.srv import FromLL
 from sensor_msgs.msg import LaserScan, NavSatFix
+from std_msgs.msg import Bool
 from std_srvs.srv import Trigger
 from salus_interfaces.msg import CmdVelFinal, ControllerPathEvent, NavEvent, NavTelemetry, PathHealth, ProjectedKeepoutState
 from salus_interfaces.srv import (
@@ -204,6 +205,7 @@ class NavCommandServer(Node):
             self.declare_parameter(name, value)
         p = lambda name: self.get_parameter(name).value
         self._lock = threading.Lock()
+        self._remote_link_paused = False
         self._arbiter = CommandArbiter(
             manual_timeout_s=float(p("manual_cmd_timeout_s")),
             monitor_timeout_s=float(p("collision_monitor_timeout_s")),
@@ -284,6 +286,13 @@ class NavCommandServer(Node):
             self._on_projected_keepouts,
             keepout_qos,
         )
+        self.create_subscription(
+            Bool, "/salus/remote_link_pause_due", self._on_remote_link_pause, keepout_qos,
+        )
+        self.create_service(
+            Trigger, "/nav_command_server/release_remote_link_pause",
+            self._release_remote_link_pause, callback_group=self._service_group,
+        )
         self.create_service(BrakeNav, str(p("brake_service")), self._on_brake, callback_group=self._service_group)
         self.create_service(SetManualMode, str(p("set_manual_mode_service")), self._on_set_manual_mode, callback_group=self._service_group)
         self.create_service(GetNavState, str(p("get_state_service")), self._on_get_state, callback_group=self._service_group)
@@ -315,7 +324,27 @@ class NavCommandServer(Node):
     def _now_s(self) -> float:
         return time.monotonic()
 
+    def _on_remote_link_pause(self, message: Bool) -> None:
+        with self._lock:
+            if not message.data or self._remote_link_paused:
+                return
+            self._remote_link_paused = True
+        self._cancel_goal("remote link timeout", apply_brake=False)
+        self._event(DiagnosticStatus.WARN, "REMOTE_LINK_PAUSED", "remote link timeout")
+
+    def _release_remote_link_pause(self, _request, response):
+        with self._lock:
+            if self._goal_active_locked() or self._arbiter.manual_enabled:
+                response.message = "Previous goal or manual control still active"
+                return response
+            self._remote_link_paused = False
+            response.success = True
+            return response
+
     def _publish(self, command: CmdVelFinal) -> None:
+        if (getattr(self, "_remote_link_paused", False)
+                and command.source == CmdVelFinal.SOURCE_AUTO and not command.brake_pct):
+            command = CommandArbiter.stop(CmdVelFinal.SOURCE_AUTO)
         self._final_pub.publish(command)
 
     def _event(self, severity: int, code: str, message: str, **details: str) -> int:
@@ -728,6 +757,8 @@ class NavCommandServer(Node):
         if dispatch_deadline_steady_ns and time.monotonic_ns() >= dispatch_deadline_steady_ns:
             return "navigation goal dispatch deadline expired"
         with self._lock:
+            if getattr(self, "_remote_link_paused", False):
+                return "remote link pause is active"
             if self._arbiter.manual_enabled:
                 return "manual control enabled; disable manual mode to send goals"
             replacing = self._goal_active_locked()
@@ -749,6 +780,8 @@ class NavCommandServer(Node):
                     f"state within {self._cancel_result_timeout_s:.1f}s"
                 )
         with self._lock:
+            if getattr(self, "_remote_link_paused", False):
+                return "remote link pause is active"
             if self._arbiter.manual_enabled:
                 return "manual control enabled; disable manual mode to send goals"
             if self._goal_active_locked():

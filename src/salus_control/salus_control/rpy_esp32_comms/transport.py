@@ -64,12 +64,11 @@ class CommsClient:
         self._running = False
         self._log_enabled = False
 
-    def start(self) -> None:
+    def start(self, *, preserve_estop: bool = False) -> None:
         if self._running:
             return
 
-        with self._state_lock:
-            self._state.safe_reset()
+        self._set_safe_state(preserve_estop=preserve_estop)
 
         ser = serial.Serial(
             port=self.port,
@@ -93,11 +92,11 @@ class CommsClient:
         self._rx_thread.start()
         self._running = True
 
-    def stop(self) -> None:
+    def stop(self, *, preserve_estop: bool = False) -> None:
         if not self._running:
             return
 
-        self._set_safe_state()
+        self._set_safe_state(preserve_estop=preserve_estop)
         self._stop_event.set()
 
         if self._tx_thread is not None:
@@ -105,7 +104,7 @@ class CommsClient:
         if self._rx_thread is not None:
             self._rx_thread.join(timeout=1.5)
 
-        self._send_safe_frames(3)
+        self._send_safe_frames(3, preserve_estop=preserve_estop)
 
         with self._serial_lock:
             if self._serial is not None:
@@ -167,9 +166,24 @@ class CommsClient:
                 rx_parse_drops=self._stats.rx_parse_drops,
             )
 
-    def _set_safe_state(self) -> None:
+    def apply_drive_command(
+        self, *, drive_enabled: bool, estop: bool, speed_mps: float,
+        steer_pct: int, brake_pct: int,
+    ) -> None:
         with self._state_lock:
+            self._state.set_drive_enabled(drive_enabled)
+            self._state.set_estop(estop)
+            self._state.set_speed_mps(speed_mps)
+            self._state.set_steer_pct(steer_pct)
+            self._state.set_brake_pct(brake_pct)
+
+    def _set_safe_state(self, *, preserve_estop: bool = False) -> None:
+        with self._state_lock:
+            estop = preserve_estop and self._state.estop
             self._state.safe_reset()
+            if estop:
+                self._state.set_estop(True)
+                self._state.set_brake_pct(100)
 
     def _state_snapshot(self) -> CommandState:
         with self._state_lock:
@@ -194,8 +208,8 @@ class CommsClient:
             with self._stats_lock:
                 self._stats.tx_errors += 1
 
-    def _send_safe_frames(self, count: int) -> None:
-        self._set_safe_state()
+    def _send_safe_frames(self, count: int, *, preserve_estop: bool = False) -> None:
+        self._set_safe_state(preserve_estop=preserve_estop)
         for _ in range(max(0, int(count))):
             try:
                 self._write_current_frame()
