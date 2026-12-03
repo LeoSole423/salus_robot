@@ -784,21 +784,22 @@ class CockpitRosGateway(Node):
     async def recover_idle_remote_link(self) -> None:
         if not self._remote_link_enabled or self._remote_link_status() != "resume_available":
             return
-        async with self._remote_link_lock:
-            try:
-                nav, route, patrol = await asyncio.gather(
-                    self._call("get_nav_state", GetNavState.Request()),
-                    self._call("get_route_state", GetRouteMissionState.Request()),
-                    self._call("get_patrol_state", GetPatrolMissionState.Request()),
-                )
-                if (not nav.ok or nav.goal_active or nav.manual_enabled
-                        or not route.ok or not patrol.ok or route.active or route.paused
-                        or route.status == "PREPARING" or patrol.active or patrol.phase == "paused"):
-                    return
-                result = await self._call("set_remote_link_paused", SetBool.Request(data=False))
-                if not result.success:
-                    return
+        try:
+            nav, route, patrol = await asyncio.gather(
+                self._call("get_nav_state", GetNavState.Request()),
+                self._call("get_route_state", GetRouteMissionState.Request()),
+                self._call("get_patrol_state", GetPatrolMissionState.Request()),
+            )
+            if (not nav.ok or nav.goal_active or nav.manual_enabled
+                    or not route.ok or not patrol.ok or route.active or route.paused
+                    or route.status == "PREPARING" or patrol.active or patrol.phase == "paused"
+                    or self._remote_link_status() != "resume_available"):
+                return
+            async with self._remote_link_lock:
                 try:
+                    result = await self._call("set_remote_link_paused", SetBool.Request(data=False))
+                    if not result.success:
+                        return
                     for operation in ("release_idle_link_patrol", "release_idle_link_route",
                                       "release_remote_link_nav"):
                         result = await self._call(operation, Trigger.Request())
@@ -808,8 +809,8 @@ class CockpitRosGateway(Node):
                     self._remote_link_paused = True
                     await self._call("set_remote_link_paused", SetBool.Request(data=True))
                     raise
-            except RosGatewayError as error:
-                self.get_logger().warning(f"Idle remote link recovery deferred: {error}")
+        except RosGatewayError as error:
+            self.get_logger().warning(f"Idle remote link recovery deferred: {error}")
 
     async def _resume_remote_link(self, request: OperatorRequest) -> dict[str, Any]:
         if not self._remote_link_enabled or self._remote_link_status() != "resume_available":
