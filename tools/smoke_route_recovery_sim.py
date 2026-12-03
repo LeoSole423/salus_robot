@@ -238,12 +238,18 @@ def main():
 
         runtime.wait("pending suffix dispatched", retry_dispatched, 12,
                      stimulate=poller.poll)
-        if retry["input_indices"] != pending_indices:
-            raise RuntimeError("retry dispatched a checkpoint already credited")
+        synthetic_cut = len(pending_indices) - len(retry["input_indices"])
+        if (synthetic_cut < 0
+                or retry["input_indices"] != pending_indices[synthetic_cut:]
+                or any(offset not in original["synthetic_offsets"]
+                       for offset in range(cut, cut + synthetic_cut))):
+            raise RuntimeError("retry changed the pending suffix beyond its synthetic prefix")
+        retry_occurrences = json.loads(retry["checkpoint_occurrences"])
+        if [item["input_index"] for item in retry_occurrences] != expected_retry:
+            raise RuntimeError("retry changed the pending checkpoints")
         if loop_case:
             original_occurrences = json.loads(
                 original["checkpoint_occurrences"])
-            retry_occurrences = json.loads(retry["checkpoint_occurrences"])
             if ([item["loop_iteration"] for item in original_occurrences]
                     != [0, 1, 1, 1]
                     or [item["loop_iteration"] for item in retry_occurrences]
