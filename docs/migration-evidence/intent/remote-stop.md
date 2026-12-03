@@ -200,3 +200,19 @@ prod devolvió HTTP 200 con `text/html` para esa ruta y para la raíz.
 Antes de habilitar el monitor, publicar la regla del proxy de Cockpit
 y comprobar desde la Jetson que `/health` devuelve HTTP 204. La prueba
 fue de solo lectura y no cambió el servicio ni el ESP32.
+
+### Recuperación del enlace sin misión
+
+El 3 de diciembre de 2026, con Jetson en `0f23c0f`, Cockpit mostró una
+pausa de enlace y recibió `CONTROL_OWNED` al continuar. El puente
+rechazaba la orden por titularidad antes de consultar la navegación.
+Por separado, el monitor podía enclavar la pausa tras un corte aun con
+el robot inactivo, y el camino de reanudación exigía una ruta pausada.
+
+El puente consulta Nav2, ruta y patrulla tras recuperar el enlace.
+Cuando los tres confirman que no hay movimiento solicitado ni misión
+activa o pausada, libera la pausa mediante servicios de desarme que
+no reanudan misiones. El monitor vuelve a verificar el endpoint antes
+de liberar el enclavamiento. Las misiones pausadas conservan la
+confirmación explícita desde la sesión de mando. Una conexión cerrada
+entrega el mando antes de esperar sus solicitudes pendientes.

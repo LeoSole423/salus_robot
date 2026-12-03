@@ -194,9 +194,9 @@ class CockpitWebSocketServer:
                 pending.add(task)
                 task.add_done_callback(pending.discard)
         finally:
+            lease_changed = self._lease.disconnect(client_id)
             if pending:
                 await asyncio.gather(*pending, return_exceptions=True)
-            lease_changed = self._lease.disconnect(client_id)
             self._clients.pop(client_id, None)
             await outbox.close()
             writer.cancel()
@@ -318,10 +318,13 @@ class CockpitWebSocketServer:
     @staticmethod
     def _lease_ack(request: Any, decision: Any) -> dict[str, Any]:
         state = decision.state
+        error = decision.error_code
+        if request.op == "resume_remote_link" and error == "CONTROL_OWNED":
+            error = "Otra sesión de Cockpit tiene el mando. Tomá el control antes de continuar."
         return ack(
             request,
             ok=decision.allowed,
-            error=None if decision.allowed else decision.error_code,
+            error=None if decision.allowed else error,
             error_code=decision.error_code,
             control_locked=state.lock.locked,
             control_lock_reason=state.lock.reason,

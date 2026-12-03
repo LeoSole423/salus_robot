@@ -274,6 +274,9 @@ class RouteExecutorNode(Node):
         self.create_service(
             Trigger, "/route_executor/resume_remote_link", self._resume_remote_link,
         )
+        self.create_service(
+            Trigger, "/route_executor/release_idle_remote_link", self._release_idle_remote_link,
+        )
         self.create_service(SetRouteMissionLL, "/route_executor/set_route_mission_ll", self._set)
         self.create_service(CancelRouteMission, "/route_executor/cancel_route_mission", self._cancel)
         self.create_service(GetRouteMissionState, "/route_executor/get_route_mission_state", self._state)
@@ -384,6 +387,17 @@ class RouteExecutorNode(Node):
             self._preparation = None
             self._preparation_rejection = "ROUTE_REMOTE_LINK_PAUSED"
             self._pause("ROUTE_REMOTE_LINK_PAUSED", cancel_goal=False)
+
+    def _release_idle_remote_link(self, _request, response):
+        with self._lock:
+            if self._mission.phase in (RoutePhase.ACTIVE, RoutePhase.PREPARING, RoutePhase.PAUSED):
+                response.message = "Mission requires explicit link recovery"
+                return response
+            self._remote_link_paused = False
+            if self._preparation_rejection == "ROUTE_REMOTE_LINK_PAUSED":
+                self._preparation_rejection = ""
+            response.success = True
+            return response
 
     def _resume_remote_link(self, _request, response):
         with self._lock:
