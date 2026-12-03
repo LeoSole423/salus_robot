@@ -65,3 +65,18 @@ estado del goal no decide si la pose alcanzó el checkpoint. El test caracteriza
 el caso y comprueba que el retry conserva sólo el sufijo. La observación del
 operador no trae un log del dispatch anterior, por lo que esta es una causa
 plausible demostrada en código, no una atribución confirmada a ese episodio.
+
+## Reintento con prefijo sintético ya recorrido
+
+El incidente `7b68e381db084b6fa96df8a1fb4d72fd` del 2 de diciembre de 2026
+registró un retry con índices `[39,39,40]` y offsets sintéticos `[0,1]`.
+El checkpoint real 40 seguía pendiente. La pose al reenviar ya había
+pasado ambas referencias sintéticas. Nav2 produjo un plan de unos 127 m
+para una meta a unos 16 m y el guard lo vetó por giro en U.
+
+El retry conserva la regla de acreditación de checkpoints. Al despachar,
+aplica además el criterio geométrico del despacho normal al prefijo
+sintético de la ventana pendiente, con una pose fresca y sin cruzar el
+terminal. La regresión usa la geometría grabada y comprueba que el
+checkpoint 40, su vuelta y su acción siguen pendientes. Con una pose
+vencida o fuera del corredor, conserva el prefijo.

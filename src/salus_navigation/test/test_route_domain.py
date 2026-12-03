@@ -1075,6 +1075,40 @@ def test_recovery_reuses_credited_chunk_suffix_after_costmap_clear():
     assert mission.chunk_id == 7
 
 
+@pytest.mark.parametrize(
+    "fresh,x_offset,cut", [(True, 0.0, 2), (False, 0.0, 0), (True, 8.0, 0)],
+)
+def test_retry_trims_only_passed_synthetic_prefix_from_incident(fresh, x_offset, cut):
+    points = (
+        RouteWaypoint(0, 0, 89.8, 39, key=False, map_x=13595.53, map_y=6640.26),
+        RouteWaypoint(0, 0, 89.8, 39, key=False, map_x=13595.66, map_y=6675.26),
+        RouteWaypoint(0, 0, 89.7, 40, action_json='{"type":"brake_hold"}',
+                      map_x=13595.73, map_y=6693.20),
+    )
+    route = PreparedRoute(points, True, 41, 35.0, 120.0, 5)
+    pending = RouteChunk(points, 0, 2, 4, (4,))
+    sent = []
+    fake = SimpleNamespace(
+        _mission=RouteMission(prepared=route, loop_iteration=4),
+        _pose_sample=SimpleNamespace(x=13595.63 + x_offset, y=6676.94),
+        _pose_sample_is_fresh=lambda: fresh,
+        get_parameter=lambda name: SimpleNamespace(
+            value={"waypoint_reached_tolerance_m": 1.2,
+                   "route_segment_start_tolerance_m": 5.0}[name]),
+        _publish_paths=lambda: None,
+        _send_chunk=lambda **kwargs: sent.append(kwargs),
+    )
+
+    RouteExecutorNode._dispatch_retry(fake, pending, 3, require_validated_path=True)
+
+    assert fake._chunk.waypoints == points[cut:]
+    assert fake._chunk.checkpoint_occurrences == ((2 - cut, 40, 4),)
+    assert fake._mission.target_index == cut
+    assert fake._mission.loop_iteration == 4
+    assert fake._mission.reached == 0
+    assert sent == [{"require_validated_path": True}]
+
+
 def test_pose_callback_accounts_for_time_waiting_before_tracker_evaluation():
     observations = []
 
