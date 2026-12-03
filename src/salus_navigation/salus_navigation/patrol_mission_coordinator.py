@@ -258,6 +258,9 @@ class PatrolMissionCoordinator(Node):
             Trigger, "~/resume_remote_link", self._resume_remote_link,
         )
         self.create_service(
+            Trigger, "~/release_idle_remote_link", self._release_idle_remote_link,
+        )
+        self.create_service(
             SetPatrolMissionLL,
             "/route_executor/set_patrol_mission_ll",
             self._set)
@@ -369,6 +372,17 @@ class PatrolMissionCoordinator(Node):
                 self._preparation_rejection = "PATROL_REMOTE_LINK_PAUSED"
             if self._machine is not None and self._machine.state.active:
                 self._machine.pause_for_link_loss()
+
+    def _release_idle_remote_link(self, _request, response):
+        with self._lock:
+            if self._machine is not None and (
+                self._machine.state.active or self._machine.state.public_phase == "paused"
+            ):
+                response.message = "Mission requires explicit link recovery"
+                return response
+            self._remote_link_paused = False
+            response.success = True
+            return response
 
     def _resume_remote_link(self, _request, response):
         with self._lock:

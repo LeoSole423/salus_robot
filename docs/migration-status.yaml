@@ -17,7 +17,8 @@ components:
       - src/salus_web/test/test_ros_gateway_mapping.py
     note: Cockpit activation and rearming through the simulation web bridge.
       Controller latch persisted in integrated simulation. Link-loss continuation
-      is wired in Cockpit and ROS. Production endpoint and UART deployment remain pending.
+      is wired in Cockpit and ROS. Idle navigation unlocks on link recovery;
+      paused missions still require operator confirmation.
   navigation_incidents:
     source: SALUS autonomous steering incident 2026-11-27 21:30 Argentina
     target: salus_incident capture and replay, salus_web and Cockpit history

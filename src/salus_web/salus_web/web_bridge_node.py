@@ -47,7 +47,8 @@ async def _serve(node: CockpitRosGateway) -> None:
     node.get_logger().info(f"Cockpit WebSocket listening on {host}:{port}")
     try:
         while rclpy.ok():
-            await asyncio.sleep(0.25)
+            await node.recover_idle_remote_link()
+            await asyncio.sleep(1.0)
     finally:
         await server.stop()
         await node.stop_background_tasks()

@@ -388,3 +388,39 @@ def test_resume_remote_link_rolls_back_a_partial_release():
         assert call.await_args_list[-1].args[1].data
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("route_paused, patrol_phase", [(False, "idle"), (True, "idle"), (False, "paused")])
+def test_reconnect_only_releases_idle_missions(route_paused, patrol_phase):
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from salus_interfaces.srv import GetNavState, GetPatrolMissionState, GetRouteMissionState
+    from std_srvs.srv import Trigger
+    from salus_web.ros_gateway import CockpitRosGateway
+
+    async def scenario():
+        success = Trigger.Response(success=True)
+        call = AsyncMock(side_effect=[
+            GetNavState.Response(ok=True),
+            GetRouteMissionState.Response(ok=True, paused=route_paused),
+            GetPatrolMissionState.Response(ok=True, phase=patrol_phase),
+            success, success, success, success,
+        ])
+        gateway = SimpleNamespace(
+            _remote_link_enabled=True, _remote_link_lock=asyncio.Lock(),
+            _remote_link_status=lambda: "resume_available", _call=call,
+        )
+        await CockpitRosGateway.recover_idle_remote_link(gateway)
+        operations = [entry.args[0] for entry in call.await_args_list]
+        assert operations[:3] == ["get_nav_state", "get_route_state", "get_patrol_state"]
+        if route_paused or patrol_phase == "paused":
+            assert len(operations) == 3
+        else:
+            assert operations[3:] == [
+                "set_remote_link_paused", "release_idle_link_patrol", "release_idle_link_route",
+                "release_remote_link_nav",
+            ]
+
+    asyncio.run(scenario())
