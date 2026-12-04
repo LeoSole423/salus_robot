@@ -72,6 +72,9 @@ def generate_launch_description() -> LaunchDescription:
         DeclareLaunchArgument("patrol_turn_profile", default_value="standard",
                               choices=["standard", "r3"]),
         DeclareLaunchArgument("experimental_collision_hold", default_value="true"),
+        DeclareLaunchArgument("experimental_collision_restart", default_value="false"),
+        DeclareLaunchArgument("steering_firmware_revision", default_value=""),
+        DeclareLaunchArgument("steering_maintenance_enabled", default_value="false"),
         DeclareLaunchArgument("enable_uart_remote_stop", default_value="false"),
         DeclareLaunchArgument("enable_remote_link_monitor", default_value="false"),
         DeclareLaunchArgument("operator_health_url", default_value=""),
@@ -130,6 +133,10 @@ def generate_launch_description() -> LaunchDescription:
             "control_real_uart.launch.py",
             {
                 "serial_port": serial_port,
+                "steering_firmware_revision": LaunchConfiguration("steering_firmware_revision"),
+                "steering_maintenance_enabled": LaunchConfiguration(
+                    "steering_maintenance_enabled"
+                ),
                 "enable_uart_remote_stop": LaunchConfiguration("enable_uart_remote_stop"),
                 "remote_stop_state_file": LaunchConfiguration("remote_stop_state_file"),
             },
@@ -161,6 +168,9 @@ def generate_launch_description() -> LaunchDescription:
             "navigation_real.launch.py",
             {
                 "experimental_collision_hold": LaunchConfiguration("experimental_collision_hold"),
+                "experimental_collision_restart": LaunchConfiguration(
+                    "experimental_collision_restart"
+                ),
                 "patrol_turn_profile": LaunchConfiguration("patrol_turn_profile"),
                 "use_keepout": use_keepout,
                 "zones_runtime_dir": zones_runtime_dir,
