@@ -755,7 +755,8 @@ components:
       - tools/smoke_operational_persistence.sh
     note: El checkpoint integrado se conserva, propaga selectores independientes para medición/odometría y entrada de comandos, y sim_operational pasó una sesión end-to-end y una restauración de runtime en simulación. El movimiento canónico está validado sin navegación; falta una meta Nav2 operacional canónica, paridad legacy A/B y bringups reales. No declarar paridad de hardware.
 
-# Camera video recording coordinator: optional; manual physical bench passed.
+# Camera video recording coordinator: optional; also follows the navigation server manual mode.
+# Manual-driving automatic capture still needs an end-to-end hardware check.
 # Evidence: docs/migration-evidence/intent/camera-recordings.md; automatic physical mission validation pending.
 # Recording proxy late-interface recovery (2026-11-11):
 # docs/migration-evidence/intent/web-recording-bind-recovery.md

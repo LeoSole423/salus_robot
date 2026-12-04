@@ -588,7 +588,8 @@ class CockpitRosGateway(Node):
             self._recordings.observe(mission_signal(values))
             self._recording_futures = None
         pairs = [("get_route_state", GetRouteMissionState.Request()),
-                 ("get_patrol_state", GetPatrolMissionState.Request())]
+                 ("get_patrol_state", GetPatrolMissionState.Request()),
+                 ("get_nav_state", GetNavState.Request())]
         if any(self._service_clients[name].service_is_ready() for name, _ in pairs):
             self._recording_last_poll = now
             self._recording_futures = [self._service_clients[name].call_async(req)
