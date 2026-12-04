@@ -4,12 +4,6 @@ set -euo pipefail
 repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 runtime_exec="${repo_dir}/tools/real_runtime_exec.sh"
 
-# ROS uses the host wall clock. Let systemd retry before launching any nodes.
-if [[ "$(timedatectl show --property=NTPSynchronized --value)" != yes ]]; then
-  echo "SALUS real startup requires a synchronized host clock" >&2
-  exit 1
-fi
-
 SALUS_NTRIP_CONFIG_PATH="${SALUS_NTRIP_CONFIG_PATH:-${repo_dir}/src/salus_hardware/config/rtk_sources.local.yaml}"
 SALUS_FCU_URL="${SALUS_FCU_URL:-/dev/ttyACM0:921600}"
 SALUS_SERIAL_PORT="${SALUS_SERIAL_PORT:-/dev/ttyUSB0}"

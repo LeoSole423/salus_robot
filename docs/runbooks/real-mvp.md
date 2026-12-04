@@ -189,7 +189,7 @@ readiness antes de reanudar la operación.
 
 ## Sincronización de reloj y preparación de rutas
 
-El wrapper real exige que `timedatectl show --property=NTPSynchronized --value`
+El ejecutor compartido del contenedor real exige que `timedatectl show --property=NTPSynchronized --value`
 devuelva `yes` antes de lanzar ROS. Si el reloj todavía no se ha sincronizado,
 el servicio vuelve a intentar según su política habitual de systemd. Revisar
 el journal de sincronización del host si la condición persiste.
