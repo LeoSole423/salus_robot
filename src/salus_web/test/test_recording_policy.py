@@ -41,3 +41,17 @@ def test_paused_and_home_legs_remain_recording():
     assert mission_signal([{"ok": True, "return_home_active": True}, {"ok": True}]) is True
     assert mission_signal([{"ok": True}, None]) is None
     assert mission_signal([{"ok": True}, {"ok": True}]) is False
+
+
+def test_manual_driving_uses_tail_and_stops_only_when_all_authorities_are_idle():
+    from salus_web.recording_policy import mission_signal
+
+    policy = RecordingPolicy()
+    idle = {"ok": True}
+    policy.observe(mission_signal([idle, idle, {"ok": True, "manual_enabled": True}]), 0)
+    assert policy.wanted(0)
+    policy.observe(mission_signal([idle, idle, None]), 1)
+    assert policy.wanted(60)
+    policy.observe(mission_signal([idle, idle, {"ok": True, "manual_enabled": False}]), 61)
+    assert policy.wanted(90)
+    assert not policy.wanted(91)
