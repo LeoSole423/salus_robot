@@ -89,3 +89,13 @@ Dockerfile installs FFmpeg and util-linux; the current deployment explicitly
 uses the persistent Jammy bundle so it does not depend on container-layer changes.
 The optional feature remains disabled in default simulation/real launches unless
 recordings_config is supplied.
+
+### Automatic capture during manual driving
+
+The operator requested a three-camera backup whenever anyone enters manual
+driving. The web bridge uses the robot's `GetNavState.manual_enabled`
+alongside route and patrol state. Taking the Cockpit operator lease alone
+does not start capture. The existing coordinator records the main, mobile,
+and rear feeds. When all three authorities confirm idle, the existing
+30-second tail applies unless explicit recording remains enabled.
+End-to-end validation on the Jetson is pending.
