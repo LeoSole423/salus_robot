@@ -134,7 +134,9 @@ def generate_launch_description() -> LaunchDescription:
             {
                 "serial_port": serial_port,
                 "steering_firmware_revision": LaunchConfiguration("steering_firmware_revision"),
-                "steering_maintenance_enabled": LaunchConfiguration("steering_maintenance_enabled"),
+                "steering_maintenance_enabled": LaunchConfiguration(
+                    "steering_maintenance_enabled"
+                ),
                 "enable_uart_remote_stop": LaunchConfiguration("enable_uart_remote_stop"),
                 "remote_stop_state_file": LaunchConfiguration("remote_stop_state_file"),
             },
@@ -166,7 +168,9 @@ def generate_launch_description() -> LaunchDescription:
             "navigation_real.launch.py",
             {
                 "experimental_collision_hold": LaunchConfiguration("experimental_collision_hold"),
-                "experimental_collision_restart": LaunchConfiguration("experimental_collision_restart"),
+                "experimental_collision_restart": LaunchConfiguration(
+                    "experimental_collision_restart"
+                ),
                 "patrol_turn_profile": LaunchConfiguration("patrol_turn_profile"),
                 "use_keepout": use_keepout,
                 "zones_runtime_dir": zones_runtime_dir,
