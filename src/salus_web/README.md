@@ -53,8 +53,9 @@ Contrato, datos, errores y validación en
 Set `recordings_config` to a JSON file following `config/recordings.example.json`.
 This enables `recordings_status/list/start/stop`; manual changes require the
 operator lease. A gateway-owned coordinator polls canonical route/patrol state
-independently of Cockpit, adds 30 s of post-mission capture and preserves manual
-intent atomically. Video uses MediaMTX and signed HTTP downloads, never ROS or
+and the navigation server’s manual mode independently of Cockpit. It records all
+three cameras during manual driving and keeps a 30 s tail after automatic
+capture demand ends. Explicit recording intent is persisted independently. Video uses MediaMTX and signed HTTP downloads, never ROS or
 WebSocket. Audio absence and actual media playback must be validated before
 production activation. See the camera-recordings intent sheet for deployment,
 parameters, retention and current evidence. Legacy rosbag/session commands remain

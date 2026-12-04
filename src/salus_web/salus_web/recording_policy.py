@@ -29,12 +29,13 @@ class RecordingPolicy:
 
 
 def mission_signal(states):
-    """A paused route and an active HOME leg still require video.
+    """Route, patrol and manual driving can each require video.
 
     One known active source is enough; idle requires all authorities available.
     """
     valid = [state for state in states if state is not None and state.get("ok") is True]
     if any(state.get("active") or state.get("paused") or state.get("return_home_active")
+           or state.get("manual_enabled")
            for state in valid):
         return True
     return False if len(valid) == len(states) else None
