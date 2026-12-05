@@ -1,0 +1,71 @@
+# Polo 52 — preferencia por waypoints y reanudación de ruta
+
+## Incidente y diagnóstico
+
+El 4 de diciembre de 2026, la ruta automática de Polo 52 se detuvo tras una
+predicción de colisión a las 20:46:51, hora de Córdoba. Los puntos del tramo
+definían una recta de unos 35 m. El plan de Nav2 se apartó 1,75 m y la odometría
+siguió la curva. La Jetson usaba Smac Hybrid-A* con el perfil `r3` (radio
+mínimo de 3 m). Los tres reintentos terminaron con `clearance_degraded`.
+
+El replay reprodujo una excursión comparable, 1,69 m en un costmap reconstruido
+y 1,60 m en un mapa vacío. El último costmap completo precedía al plan por
+4,7 s. La forma exacta del desvío y el objeto detectado no quedaron confirmados.
+Cambiar el rumbo inicial, suavizar o insertar puntos no eliminó consistentemente
+la excursión. Se probó un corredor fijo y se descartó como solución general
+por requerir geometría específica de cada lugar.
+
+## Diseño del prototipo
+
+- El ejecutor publica los waypoints del tramo despachado más su predecesor
+  inmediato, en orden. Esto cubre tramos de un solo objetivo y el cierre del
+  bucle. Usar toda la misión como referencia daba preferencias similares
+  para ida y vuelta cuando ambos trazados eran casi paralelos.
+- La capa experimental agrega un costo cuadrático con peso 16 y tope 96
+  dentro de una ventana de 45 m por lado respecto del rover. Opera sobre el
+  costmap global y conserva el máximo entre el costo existente y la
+  preferencia. Un rodeo puede separarse de la ruta. El valor de 1,35 m se usó
+  para evaluar algunas alternativas offline y no es un límite del prototipo.
+- El ejecutor contrasta el éxito de Nav2 con odometría fresca y la distancia al
+  terminal del tramo. La tolerancia experimental de 2,5 m coincide con el
+  PositionGoalChecker del escenario. Un éxito prematuro alimenta la
+  recuperación existente sin acreditar el waypoint. La admisión también
+  rechaza candidatos cuyo extremo queda a más de 0,75 m de su meta
+  suministrada en el mismo frame. El bloqueo de la prueba se reprodujo incluso
+  cuando esta comprobación del candidato no se disparó.
+- Los reintentos siguen siendo acotados. La prueba de retirada libera el paso
+  durante `WAITING_RETRY`; no verifica recuperación tras agotar los intentos.
+
+## Evidencia
+
+| Prueba | Resultado |
+| --- | --- |
+| Cinco pares paralelos de Polo y tres rumbos iniciales, Smac offline | Con la misión completa, 11/15 planes pasaron más cerca del tramo opuesto, con 2,37 m de desvío máximo. Con el tramo activo, 5/15 y 0,59 m. Los casos restantes se concentraron en los pares más juntos. |
+| Rodeo integrado en Gazebo con preferencia habilitada | 2,35 m de excursión máxima del centro; el rover se reincorporó y completó la misión. |
+| Bloqueo total sin verificar la pose terminal | Dos ejecuciones marcaron `COMPLETED` a unos 2,8 m para una meta a 33 m. El plan capturado terminaba cerca del primer waypoint, a 5,1 m. |
+| Retirada durante la espera en Gazebo | La misión pasó de `WAITING_RETRY` a `COMPLETED` con el mismo ID. Se detuvo a 2,72 m y finalizó a 31,00 m, dentro de la tolerancia de llegada a 33 m. |
+
+El replay usa geometría de la ruta, mapas sintéticos o reconstruidos y huella
+configurada. La prueba de rodeo usó zonas sintéticas, no tráfico en movimiento.
+Todavía queda medir la huella y la separación del rover en movimiento en los
+pares paralelos más juntos y validar el comportamiento en hardware.
+
+## Activación en simulación
+
+Compilar el workspace con `--symlink-install`. Copiar
+`src/salus_navigation/config/nav2_core_sim.yaml` a un YAML de prueba y, bajo
+`global_costmap.global_costmap.ros__parameters`, añadir
+`route_preference_layer` al final de `plugins` y definir:
+
+```yaml
+route_preference_layer:
+  plugin: salus_navigation_costmap::RoutePreferenceLayer
+  enabled: true
+```
+
+Pasar ese YAML a `sim_operational.launch.py` con
+`nav2_params_file:=<ruta>` y usar `patrol_turn_profile:=r3`. Para Polo 52,
+preparar el mundo georreferenciado con la librería privada de rutas y
+seleccionar el waypoint 1 como datum y spawn. Los puntos GPS, costmaps
+grabados y registros de simulación quedan fuera de Git. El YAML real no
+habilita la capa.

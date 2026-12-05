@@ -9,7 +9,7 @@ from salus_navigation.route_preparation import (
 from salus_navigation.route_preparation import validate_inputs
 from salus_navigation.route_anchor import select_anchor
 from salus_navigation.route_chunker import (
-    build_chunk, limit_chunk_to_horizon, next_start, resolve_dispatch_start,
+    build_chunk, limit_chunk_to_horizon, next_start, preference_waypoints, resolve_dispatch_start,
 )
 from salus_navigation.route_checkpoint_tracker import (
     CheckpointOccurrence, IntermediateCheckpointTracker,
@@ -20,6 +20,23 @@ from salus_navigation.route_executor_node import RouteExecutorNode, chunk_goal_r
 from salus_navigation.patrol_domain import PatrolMachine, PatrolMissionSpec, PatrolPhase, PatrolRoute
 
 def point(x, index): return RouteWaypoint(0, 0, nan, index, map_x=x, map_y=0)
+
+@pytest.mark.parametrize("start, selected, expected", [
+    (1, (1, 2), (0, 1, 2)),
+    (4, (4, 5), (3, 4, 5)),
+    (0, (0, 1), (5, 0, 1)),
+    (2, (2,), (1, 2)),
+])
+def test_preference_uses_ordered_chunk_and_immediate_predecessor(start, selected, expected):
+    points = tuple(
+        RouteWaypoint(0, 0, nan, index, map_x=x, map_y=y)
+        for index, (x, y) in enumerate(((0, 0), (30, 0), (60, 0), (60, 1.5), (30, 1.5), (0, 1.5)))
+    )
+    route = PreparedRoute(points, True, len(points), 0.0, 60.0, 3)
+    chunk = RouteChunk(tuple(points[index] for index in selected), start, selected[-1], 0)
+
+    assert tuple(point.input_index for point in preference_waypoints(route, chunk, start)) == expected
+
 
 def test_expansion_marks_synthetic_points_and_resolves_yaw():
     route = resolve_yaws(expand([point(0, 0), point(10, 1)], 2.0, False), False)
