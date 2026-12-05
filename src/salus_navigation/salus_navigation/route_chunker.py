@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 from math import hypot, isfinite
 
-from .route_model import PreparedRoute, RouteChunk
+from .route_model import PreparedRoute, RouteChunk, RouteWaypoint
 
 
 @dataclass(frozen=True)
@@ -12,6 +12,19 @@ class DispatchStart:
     index: int | None
     skipped_reached: int = 0
     skipped_synthetic: int = 0
+
+
+def preference_waypoints(
+    route: PreparedRoute, chunk: RouteChunk, target_index: int,
+) -> tuple[RouteWaypoint, ...]:
+    """Reference the dispatched sequence and its immediate incoming segment."""
+    if not chunk.waypoints:
+        return ()
+    if target_index > 0:
+        return (route.waypoints[target_index - 1], *chunk.waypoints)
+    if route.loop:
+        return (route.waypoints[-1], *chunk.waypoints)
+    return chunk.waypoints
 
 
 def _distance_to_waypoint(point, x: float, y: float) -> float:

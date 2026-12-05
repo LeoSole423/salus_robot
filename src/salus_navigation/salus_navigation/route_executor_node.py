@@ -48,7 +48,7 @@ from .route_checkpoint_tracker import (
     CheckpointOccurrence, IntermediateCheckpointTracker, PoseSample,
 )
 from .route_chunker import (
-    build_chunk, limit_chunk_to_horizon, next_start, resolve_dispatch_start,
+    build_chunk, limit_chunk_to_horizon, next_start, preference_waypoints, resolve_dispatch_start,
 )
 from .route_model import RouteMission, RoutePhase, RouteWaypoint
 from .route_preparation import (
@@ -283,6 +283,8 @@ class RouteExecutorNode(Node):
         self.create_service(GetRouteMissionState, "/route_executor/get_route_mission_state", self._state)
         self.create_service(SetNavigationProfile, "/route_executor/set_navigation_profile",
                             self._set_profile, callback_group=self._profile_group)
+        self._preference_path = self.create_publisher(Path, "/route_executor/preference_path", 1)
+        self.create_timer(0.25, self._publish_preference_path)
         self.create_timer(0.1, self._tick_preparation)
         # Safety/recovery deadlines must advance even when /clock is paused.
         self.create_timer(0.2, self._tick_recovery,
@@ -757,6 +759,23 @@ class RouteExecutorNode(Node):
                     and self._path_health is not None
                     and self._path_health.reason.startswith("maneuver:")):
                 return  # A terminal controller result cannot escape admission.
+            if message.nav_result_text == "succeeded":
+                terminal = self._chunk.waypoints[-1]
+                if not self._pose_sample_is_fresh() or not checkpoint_within_tolerance(
+                    checkpoint_x=terminal.map_x, checkpoint_y=terminal.map_y,
+                    robot_x=self._pose.x, robot_y=self._pose.y, tolerance_m=2.5,
+                ):
+                    reason = "candidate_invalid:terminal_pose_not_reached"
+                    self.get_logger().warning(
+                        f"Route target ({terminal.map_x:.2f}, {terminal.map_y:.2f}) "
+                        "was not reached despite Nav2 success"
+                    )
+                    self._candidate_rejection = reason
+                    if self._candidate_retry_at_ns is not None:
+                        self._finish_recovery(False, reason)
+                    else:
+                        self._nav_failure_code = "NAV_ABORTED"
+                    return
             if self._candidate_retry_at_ns is not None:
                 if (self._path_health is not None
                         and self._path_health.reason.startswith("maneuver:")):
@@ -1789,6 +1808,22 @@ class RouteExecutorNode(Node):
         event.details = [KeyValue(key=str(key), value=str(value))
                          for key, value in details.items()]
         self._events.publish(event)
+
+    def _publish_preference_path(self) -> None:
+        with self._lock:
+            message = Path()
+            message.header.frame_id = "map"
+            message.header.stamp = self.get_clock().now().to_msg()
+            route = self._mission.prepared
+            if (self._mission.phase == RoutePhase.ACTIVE
+                    and route is not None and self._chunk is not None):
+                for point in preference_waypoints(route, self._chunk, self._mission.target_index):
+                    pose = PoseStamped()
+                    pose.pose.position.x = point.map_x
+                    pose.pose.position.y = point.map_y
+                    pose.pose.orientation.w = 1.0
+                    message.poses.append(pose)
+            self._preference_path.publish(message)
 
     def _publish_paths(self) -> None:
         for publisher, points in ((self._mission_path, self._mission.prepared.waypoints), (self._chunk_path, self._chunk.waypoints)):
